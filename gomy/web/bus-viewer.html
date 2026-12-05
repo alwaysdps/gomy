@@ -15,20 +15,41 @@
     .brand span{color:#1D4ED8}
     .pill{font-size:12px;color:#5E7270;background:#F2F7F5;border:1px solid #D7E3DE;padding:6px 10px;border-radius:999px}
     .controls{padding:12px 18px;background:#FBFDFC;border-bottom:1px solid #D7E3DE;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-    select,button{font:inherit;font-size:14px}
-    select{padding:10px 12px;border-radius:10px;border:1px solid #C9D8D2;background:#fff;color:#13213C;min-width:220px}
+    select,button,input{font:inherit;font-size:14px}
+    select,input{padding:10px 12px;border-radius:10px;border:1px solid #C9D8D2;background:#fff;color:#13213C}
+    select{min-width:220px}
+    input{min-width:180px}
     button{padding:10px 14px;border-radius:10px;border:1px solid #1D4ED8;background:#1D4ED8;color:#fff;font-weight:700;cursor:pointer}
     button.secondary{background:#fff;color:#1D4ED8}
     .status{font-size:13px;color:#5E7270}
     .status.ok{color:#1E8A6A}
     .status.err{color:#B84A4A}
+    .main{flex:1;min-height:0;display:flex}
+    .side{width:340px;min-width:280px;background:#fff;border-right:1px solid #D7E3DE;display:flex;flex-direction:column;min-height:0}
+    .side-head{padding:14px 14px 10px;border-bottom:1px solid #E6ECEA}
+    .side-title{font-size:15px;font-weight:800;color:#13213C}
+    .side-sub{font-size:12px;color:#6A7A77;margin-top:4px;line-height:1.5}
+    .side-search{padding:10px 14px;border-bottom:1px solid #E6ECEA}
+    .side-search input{width:100%}
+    .bus-list{flex:1;overflow:auto;padding:8px}
+    .bus-item{padding:10px 10px;border:1px solid #E6ECEA;border-radius:12px;margin-bottom:8px;cursor:pointer;background:#FCFDFD}
+    .bus-item:hover{border-color:#BFD3EA;background:#F7FAFD}
+    .bus-item.active{border-color:#1D4ED8;background:#F2F7FF;box-shadow:0 0 0 2px rgba(29,78,216,0.08)}
+    .bus-item-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+    .bus-route{font-size:14px;font-weight:800;color:#13213C}
+    .bus-vehicle{font-size:11px;color:#5E7270;margin-top:2px}
+    .bus-badge{font-size:10px;font-weight:700;padding:4px 7px;border-radius:999px;background:#EDF6F2;color:#1E8A6A;white-space:nowrap}
+    .bus-meta{font-size:12px;color:#5E7270;margin-top:6px;line-height:1.5}
+    .bus-area{font-size:12px;color:#355B7A;margin-top:6px;line-height:1.45}
     #map{flex:1;min-height:420px}
     .legend{padding:10px 18px;background:#fff;border-top:1px solid #D7E3DE;font-size:12px;color:#5E7270;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
     .dot{width:10px;height:10px;border-radius:50%;background:#1D4ED8;display:inline-block;margin-right:6px;vertical-align:middle}
+    .line-swatch{width:18px;height:0;border-top:3px dashed #7FA7D8;display:inline-block;margin-right:6px;vertical-align:middle}
     .bus-icon{background:transparent;border:none}
     .bus-pin{background:#1D4ED8;color:#fff;border:2px solid #fff;border-radius:10px;padding:2px 6px;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 4px 10px rgba(19,33,60,0.25);transform:translate(-50%,-50%);}
-    .bus-pin small{font-weight:600;opacity:.9}
+    .bus-pin.selected{background:#13213C;transform:translate(-50%,-50%) scale(1.08)}
     .leaflet-popup-content{font-family:'Overpass',sans-serif;font-size:13px;line-height:1.5}
+    @media (max-width: 900px){ .main{flex-direction:column} .side{width:100%;max-height:38vh;border-right:none;border-bottom:1px solid #D7E3DE} }
   </style>
 </head>
 <body>
@@ -47,12 +68,24 @@
     <button id="autoBtn" class="secondary">Auto refresh: ON (30s)</button>
     <span id="status" class="status">Loading…</span>
   </div>
-  <div id="map"></div>
+  <div class="main">
+    <aside class="side">
+      <div class="side-head">
+        <div class="side-title">Buses on this feed</div>
+        <div class="side-sub">Click a bus to pin/focus it on the map. A faint line shows its recent observed route trail.</div>
+      </div>
+      <div class="side-search">
+        <input id="search" type="text" placeholder="Search route or vehicle (e.g. T580, WKW...)" />
+      </div>
+      <div id="busList" class="bus-list"></div>
+    </aside>
+    <div id="map"></div>
+  </div>
   <div class="legend">
     <span><span class="dot"></span>Live bus position</span>
+    <span><span class="line-swatch"></span>Recent observed route trail</span>
     <span id="count">Vehicles: —</span>
     <span id="updated">Updated: —</span>
-    <span>Note: Rapid Rail (MRT/LRT/Monorail/BRT) has no stable GTFS-RT feed yet.</span>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
@@ -64,29 +97,168 @@
     }).addTo(map);
 
     const markersLayer = L.layerGroup().addTo(map);
+    const trailLayer = L.layerGroup().addTo(map);
     const statusEl = document.getElementById('status');
     const countEl = document.getElementById('count');
     const updatedEl = document.getElementById('updated');
     const categoryEl = document.getElementById('category');
+    const busListEl = document.getElementById('busList');
+    const searchEl = document.getElementById('search');
     const autoBtn = document.getElementById('autoBtn');
+
     let auto = true;
     let timer = null;
+    let vehiclesById = new Map();
+    let trailsById = new Map(); // id -> [[lat,lon], ...]
+    let selectedId = null;
+    let areaCache = new Map(); // key -> label
 
     function setStatus(msg, cls) {
       statusEl.textContent = msg;
       statusEl.className = 'status ' + (cls || '');
     }
-
     function esc(s){ return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
 
-    function busIcon(routeId) {
+    function vehicleKey(v) {
+      return v.vehicle_id || v.id || (v.route_id + '|' + v.trip_id);
+    }
+
+    function busIcon(routeId, selected) {
       const label = esc(routeId || 'BUS');
       return L.divIcon({
         className: 'bus-icon',
-        html: '<div class="bus-pin">' + label + '</div>',
+        html: '<div class="bus-pin ' + (selected ? 'selected' : '') + '">' + label + '</div>',
         iconSize: [60, 24],
         iconAnchor: [30, 12]
       });
+    }
+
+    function speedKmh(v){ return (typeof v.speed === 'number') ? Math.round(v.speed * 3.6) : null; }
+    function fmtTime(ts){ return ts ? new Date(ts * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '—'; }
+
+    function getAreaKey(lat, lon){ return lat.toFixed(3) + ',' + lon.toFixed(3); }
+
+    async function resolveArea(lat, lon) {
+      const key = getAreaKey(lat, lon);
+      if (areaCache.has(key)) return areaCache.get(key);
+      try {
+        const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lon) + '&zoom=14&addressdetails=1';
+        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) throw new Error('geocode failed');
+        const data = await res.json();
+        const a = data.address || {};
+        const area = a.suburb || a.neighbourhood || a.quarter || a.city_district || a.town || a.city || a.municipality || a.county || '';
+        const state = a.state || '';
+        const label = [area, state].filter(Boolean).join(', ') || data.name || 'Unknown area';
+        areaCache.set(key, label);
+        return label;
+      } catch (e) {
+        return 'Area unavailable';
+      }
+    }
+
+    function renderList() {
+      const q = searchEl.value.trim().toLowerCase();
+      const items = Array.from(vehiclesById.values())
+        .sort((a,b) => String(a.route_id||'').localeCompare(String(b.route_id||'')) || String(a.vehicle_id||'').localeCompare(String(b.vehicle_id||'')))
+        .filter(v => {
+          if (!q) return true;
+          return String(v.route_id||'').toLowerCase().includes(q) || String(v.vehicle_id||'').toLowerCase().includes(q) || String(v.id||'').toLowerCase().includes(q);
+        });
+
+      if (!items.length) {
+        busListEl.innerHTML = '<div style="padding:14px;color:#6A7A77;font-size:13px;">No buses found for this filter.</div>';
+        return;
+      }
+
+      busListEl.innerHTML = items.map(v => {
+        const id = vehicleKey(v);
+        const active = id === selectedId;
+        const kmh = speedKmh(v);
+        const area = v._areaLabel || 'Click to load area…';
+        return '<div class="bus-item ' + (active ? 'active' : '') + '" data-id="' + esc(id) + '">' +
+          '<div class="bus-item-top">' +
+            '<div><div class="bus-route">Route ' + esc(v.route_id || 'Unknown') + '</div><div class="bus-vehicle">Vehicle ' + esc(v.vehicle_id || v.id || '—') + '</div></div>' +
+            '<div class="bus-badge">' + (kmh != null ? (kmh + ' km/h') : 'Live') + '</div>' +
+          '</div>' +
+          '<div class="bus-meta">Last update: ' + esc(fmtTime(v.timestamp)) + ' · Trip ' + esc((v.trip_id||'—').slice(0,18)) + '</div>' +
+          '<div class="bus-area"><strong>Area:</strong> ' + esc(area) + '</div>' +
+        '</div>';
+      }).join('');
+
+      busListEl.querySelectorAll('.bus-item').forEach(el => {
+        el.addEventListener('click', () => focusBus(el.getAttribute('data-id'), true));
+      });
+    }
+
+    function drawTrails() {
+      trailLayer.clearLayers();
+      for (const [id, pts] of trailsById.entries()) {
+        if (!pts || pts.length < 2) continue;
+        const selected = id === selectedId;
+        L.polyline(pts, {
+          color: selected ? '#1D4ED8' : '#7FA7D8',
+          weight: selected ? 4 : 2,
+          opacity: selected ? 0.55 : 0.22,
+          dashArray: selected ? null : '4 8'
+        }).addTo(trailLayer);
+      }
+    }
+
+    function drawMarkers() {
+      markersLayer.clearLayers();
+      for (const v of vehiclesById.values()) {
+        const id = vehicleKey(v);
+        const selected = id === selectedId;
+        const m = L.marker([v.lat, v.lon], { icon: busIcon(v.route_id, selected) }).addTo(markersLayer);
+        const when = v.timestamp ? new Date(v.timestamp * 1000).toLocaleString() : '—';
+        m.bindPopup(
+          '<strong>Route:</strong> ' + esc(v.route_id) + '<br>' +
+          '<strong>Vehicle:</strong> ' + esc(v.vehicle_id || v.id) + '<br>' +
+          '<strong>Trip:</strong> ' + esc(v.trip_id) + '<br>' +
+          '<strong>Speed:</strong> ' + esc(speedKmh(v) != null ? (speedKmh(v) + ' km/h') : '—') + '<br>' +
+          '<strong>Updated:</strong> ' + esc(when)
+        );
+        m.on('click', () => focusBus(id, false));
+        if (selected) {
+          m.openPopup();
+          window._selectedMarker = m;
+        }
+      }
+    }
+
+    async function focusBus(id, pan) {
+      selectedId = id;
+      const v = vehiclesById.get(id);
+      if (!v) return;
+      renderList();
+      drawTrails();
+      drawMarkers();
+      if (pan) {
+        map.setView([v.lat, v.lon], Math.max(map.getZoom(), 15), { animate: true });
+      }
+      // Load area label on demand
+      if (!v._areaLabel) {
+        v._areaLabel = 'Loading area…';
+        renderList();
+        v._areaLabel = await resolveArea(v.lat, v.lon);
+        vehiclesById.set(id, v);
+        renderList();
+      }
+    }
+
+    function updateTrailsFromVehicles() {
+      for (const v of vehiclesById.values()) {
+        const id = vehicleKey(v);
+        const arr = trailsById.get(id) || [];
+        const last = arr[arr.length - 1];
+        if (!last || Math.abs(last[0] - v.lat) > 0.0001 || Math.abs(last[1] - v.lon) > 0.0001) {
+          arr.push([v.lat, v.lon]);
+          if (arr.length > 80) arr.shift();
+          trailsById.set(id, arr);
+        }
+      }
+      // drop trails for buses no longer present after a while? keep for session
     }
 
     async function loadBuses() {
@@ -99,32 +271,38 @@
         try { data = JSON.parse(text); } catch (e) { throw new Error('Non-JSON response: ' + text.slice(0,120)); }
         if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
 
-        markersLayer.clearLayers();
         const vehicles = Array.isArray(data.vehicles) ? data.vehicles : [];
-        const bounds = [];
+        const next = new Map();
         for (const v of vehicles) {
           if (typeof v.lat !== 'number' || typeof v.lon !== 'number') continue;
-          const m = L.marker([v.lat, v.lon], { icon: busIcon(v.route_id) }).addTo(markersLayer);
-          const when = v.timestamp ? new Date(v.timestamp * 1000).toLocaleString() : '—';
-          m.bindPopup(
-            '<strong>Route:</strong> ' + esc(v.route_id) + '<br>' +
-            '<strong>Vehicle:</strong> ' + esc(v.vehicle_id || v.id) + '<br>' +
-            '<strong>Trip:</strong> ' + esc(v.trip_id) + '<br>' +
-            '<strong>Speed:</strong> ' + esc(v.speed != null ? (Math.round(v.speed*3.6) + ' km/h') : '—') + '<br>' +
-            '<strong>Bearing:</strong> ' + esc(v.bearing ?? '—') + '<br>' +
-            '<strong>Updated:</strong> ' + esc(when)
-          );
-          bounds.push([v.lat, v.lon]);
+          const id = vehicleKey(v);
+          const prev = vehiclesById.get(id);
+          if (prev && prev._areaLabel) v._areaLabel = prev._areaLabel;
+          next.set(id, v);
         }
+        vehiclesById = next;
+        if (selectedId && !vehiclesById.has(selectedId)) {
+          // keep selected if disappeared? just keep id but no marker
+        }
+        updateTrailsFromVehicles();
+        renderList();
+        drawTrails();
+        drawMarkers();
 
         countEl.textContent = 'Vehicles: ' + (data.vehicle_count ?? vehicles.length);
         const ts = data.header && data.header.timestamp ? new Date(data.header.timestamp * 1000).toLocaleString() : new Date().toLocaleString();
         updatedEl.textContent = 'Updated: ' + ts + (data.cached ? ' (cached)' : '');
         setStatus('Live data loaded.', 'ok');
 
+        const bounds = vehicles.map(v => [v.lat, v.lon]).filter(Boolean);
         if (bounds.length && !window._busFitDone) {
           map.fitBounds(bounds, { padding: [30,30], maxZoom: 14 });
           window._busFitDone = true;
+        }
+        // refresh selected area if selected
+        if (selectedId && vehiclesById.has(selectedId)) {
+          const sv = vehiclesById.get(selectedId);
+          if (sv && !sv._areaLabel) focusBus(selectedId, false);
         }
       } catch (err) {
         console.error(err);
@@ -142,7 +320,8 @@
 
     document.getElementById('refreshBtn').addEventListener('click', loadBuses);
     autoBtn.addEventListener('click', function(){ auto = !auto; resetAuto(); });
-    categoryEl.addEventListener('change', function(){ window._busFitDone = false; loadBuses(); });
+    categoryEl.addEventListener('change', function(){ window._busFitDone = false; vehiclesById = new Map(); trailsById = new Map(); selectedId = null; busListEl.innerHTML=''; loadBuses(); });
+    searchEl.addEventListener('input', renderList);
 
     resetAuto();
     loadBuses();
