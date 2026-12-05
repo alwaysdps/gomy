@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stationName, price, distance, stripParts, lineName, STRIP_INK, STRIP_BLUE } from "./format.js";
+import { stationName, price, distance, stripParts, lineName, rainText, STRIP_INK, STRIP_BLUE } from "./format.js";
 
 describe("stationName", () => {
   it("title-cases", () => {
@@ -95,5 +95,25 @@ describe("lineName", () => {
     expect(lineName("Kelana Jaya Line")).toBe("Kelana Jaya Line");
     expect(lineName("KL Monorail")).toBe("KL Monorail");
     expect(lineName("Sunway BRT")).toBe("Sunway BRT");
+  });
+});
+
+describe("stationName hyphens", () => {
+  it("title-cases after hyphens", () => {
+    expect(stationName("KUALA-LUMPUR")).toBe("Kuala-Lumpur");
+    expect(stationName("ULU KLANG-KL")).toBe("Ulu Klang-KL");
+  });
+});
+
+describe("rainText", () => {
+  it("never defaults to No rain when weather is missing or unknown", () => {
+    expect(rainText(undefined)).toBe("Weather unavailable");
+    expect(rainText(null)).toBe("Weather unavailable");
+    expect(rainText({ known: false, raining: false })).toBe("Weather unavailable");
+  });
+  it("reports known weather", () => {
+    expect(rainText({ known: true, raining: false })).toBe("No rain at your start now");
+    expect(rainText({ known: true, raining: true })).toBe("Raining at your start now");
+    expect(rainText({ known: true, simulated: true, raining: true })).toBe("Simulated rain");
   });
 });

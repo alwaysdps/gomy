@@ -19,17 +19,21 @@ const VALID = {
   ehail: bool,
 };
 
+// Keep only the six known keys, each validated; anything else falls back to the default.
+export function sanitizePrefs(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const out = { ...DEFAULT_PREFS };
+  for (const key of Object.keys(DEFAULT_PREFS)) {
+    if (VALID[key](data[key])) out[key] = data[key];
+  }
+  return out;
+}
+
 export function loadPrefs() {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw == null) return null;
-    const data = JSON.parse(raw);
-    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-    const out = { ...DEFAULT_PREFS };
-    for (const key of Object.keys(DEFAULT_PREFS)) {
-      if (VALID[key](data[key])) out[key] = data[key];
-    }
-    return out;
+    return sanitizePrefs(JSON.parse(raw));
   } catch {
     return null;
   }

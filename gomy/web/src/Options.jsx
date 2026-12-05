@@ -1,15 +1,9 @@
-import { useRef } from "react";
-import { stationName, price, distance, stripParts, lineName, isPutrajaya } from "./format.js";
+import { useEffect, useRef } from "react";
+import { stationName, price, distance, stripParts, lineName, isPutrajaya, rainText } from "./format.js";
+import { problemCount } from "./reports.js";
 
 const MSG_NONE = "No route found with these choices. Allow Grab/Bolt or more walking.";
 const MSG_LOADING = "Finding routes. A new trip can take about 10 seconds.";
-
-export function rainText(weather) {
-  if (weather?.simulated) return "Simulated rain";
-  if (weather && weather.known === false) return "Weather unavailable";
-  if (weather?.raining) return "Raining at your start now";
-  return "No rain at your start now";
-}
 
 function stripText(option) {
   return (option.legs ?? [])
@@ -72,6 +66,30 @@ function Steps({ option }) {
   return <ol className="steps">{steps}</ol>;
 }
 
+function ShareBox({ share, onShare }) {
+  const linkRef = useRef(null);
+  useEffect(() => {
+    if (share.status === "manual") linkRef.current?.select();
+  }, [share.status]);
+  return (
+    <div className="share">
+      <button type="button" className="btn-field" disabled={share.status === "sending"} onClick={onShare}>
+        {share.status === "sending" ? "Sharing..." : "Share trip"}
+      </button>
+      <div role="status" className="share-status">
+        {share.status === "copied" && <p className="hint">Link copied</p>}
+        {share.status === "manual" && (
+          <>
+            <label className="hint" htmlFor="share-link">Copy this link</label>
+            <input id="share-link" ref={linkRef} className="field-input" readOnly value={share.link} onFocus={(e) => e.target.select()} />
+          </>
+        )}
+      </div>
+      <div role="alert">{share.status === "error" && <p className="field-error">{share.error}</p>}</div>
+    </div>
+  );
+}
+
 function Skeletons() {
   return (
     <div aria-hidden="true">
@@ -86,7 +104,7 @@ function Skeletons() {
   );
 }
 
-export default function Options({ plan, selected, onSelect }) {
+export default function Options({ plan, selected, onSelect, share, onShare }) {
   const refs = useRef([]);
   const result = plan.result;
   const options = result?.options ?? [];
@@ -122,7 +140,7 @@ export default function Options({ plan, selected, onSelect }) {
           {(result.notices ?? []).map((n, i) => (
             <p key={i} className="warn-box">{n}</p>
           ))}
-          {options.length === 0 && !(result.notices ?? []).length && <p className="warn-box">{MSG_NONE}</p>}
+          {options.length === 0 && <p className="warn-box">{MSG_NONE}</p>}
           {options.length > 0 && (
             <div role="radiogroup" aria-label="Route options" className="cards">
               {options.map((o, i) => {
@@ -158,9 +176,11 @@ export default function Options({ plan, selected, onSelect }) {
                           {o.over_limit && <span className="badge badge-warn">More walking than you chose</span>}
                         </span>
                       )}
+                      {o.reports?.length > 0 && <span className="card-problem">{problemCount(o)}</span>}
                       {i === 0 && o.why && <span className="card-why">{o.why}</span>}
                     </button>
                     {sel && <Steps option={o} />}
+                    {sel && <ShareBox share={share} onShare={onShare} />}
                   </div>
                 );
               })}

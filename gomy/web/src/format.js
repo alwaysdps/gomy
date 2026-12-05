@@ -5,18 +5,25 @@ export const STRIP_INK = "#13213C";
 
 const KEEP_UPPER = new Set(["KL", "KLCC", "LRT", "MRT", "BRT", "KTM", "UM", "TRX", "PPR", "IOI", "KPJ", "USJ", "SS", "PJ"]);
 
-// "PASAR SENI" -> "Pasar Seni". Known acronyms and any token with a digit stay uppercase.
+// "PASAR SENI" -> "Pasar Seni", "KUALA-LUMPUR" -> "Kuala-Lumpur". Known acronyms and any token with a digit stay uppercase.
 export function stationName(s) {
   if (!s) return "";
   return String(s)
     .trim()
-    .split(/\s+/)
-    .map((t) => {
+    .replace(/\s+/g, " ")
+    .replace(/[^\s-]+/g, (t) => {
       const up = t.toUpperCase();
       if (KEEP_UPPER.has(up) || /\d/.test(t)) return up;
       return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
-    })
-    .join(" ");
+    });
+}
+
+// Weather line. Never claims "No rain" unless the server said it knows.
+export function rainText(weather) {
+  if (weather?.simulated) return "Simulated rain";
+  if (!weather || weather.known === false) return "Weather unavailable";
+  if (weather.raining) return "Raining at your start now";
+  return "No rain at your start now";
 }
 
 function rm(n) {

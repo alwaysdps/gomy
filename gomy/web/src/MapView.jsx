@@ -2,12 +2,19 @@ import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { hexColor, isPutrajaya } from "./format.js";
+import { listReports } from "./api.js";
+import { bboxOf, reportAria, reportType } from "./reports.js";
 
 const KL_CENTRE = [3.139, 101.6869];
 
-// Layer groups are kept in refs so later tasks can add route layers (Task 9,
-// via an `option` prop) and report markers (Task 10) without recreating the map.
-export default function MapView({ from, to, picking, onPick, option }) {
+const FETCH_DELAY_MS = 400;
+
+// One map. Layers kept in refs: route (selected option), pins (start/end), reports
+// (active problem markers, fetched for the visible bounds) and the draggable report pin.
+export default function MapView({
+  from, to, picking, onPick, option,
+  reportPin, onReportPin, onViewChange, onSelectReport, reportsVersion,
+}) {
   const elRef = useRef(null);
   const mapRef = useRef(null);
   const pinLayer = useRef(null);
@@ -15,6 +22,10 @@ export default function MapView({ from, to, picking, onPick, option }) {
   const reportLayer = useRef(null);
   const pickRef = useRef({ picking, onPick });
   pickRef.current = { picking, onPick };
+  const cb = useRef({});
+  cb.current = { reportPin, onReportPin, onViewChange, onSelectReport };
+  const dropRef = useRef(null);
+  const reportsState = useRef({ timer: null, ctrl: null, schedule: null });
 
   useEffect(() => {
     const map = L.map(elRef.current, { zoomControl: true, attributionControl: true }).setView(KL_CENTRE, 12);
@@ -26,23 +37,105 @@ export default function MapView({ from, to, picking, onPick, option }) {
     pinLayer.current = L.layerGroup().addTo(map);
     reportLayer.current = L.layerGroup().addTo(map);
     map.on("click", (e) => {
-      const { picking: p, onPick: cb } = pickRef.current;
-      if (p && cb) cb({ lat: e.latlng.lat, lon: e.latlng.lng });
+      const { picking: p, onPick: pick } = pickRef.current;
+      if (p && pick) pick({ lat: e.latlng.lat, lon: e.latlng.lng });
+      else if (cb.current.reportPin && cb.current.onReportPin) cb.current.onReportPin({ lat: e.latlng.lat, lon: e.latlng.lng });
     });
     mapRef.current = map;
+
+    // Active reports in view: fetch on moveend, debounced; a newer fetch cancels the older one.
+    const st = reportsState.current;
+    const draw = (list) => {
+      const layer = reportLayer.current;
+      if (!layer) return;
+      layer.clearLayers();
+      for (const r of list) {
+        const t = reportType(r.type);
+        const m = L.marker([r.lat, r.lon], {
+          keyboard: true,
+          title: reportAria(r),
+          icon: L.divIcon({
+            className: "rpt-marker",
+            html: `<span class="rpt-pin" aria-hidden="true">${t.symbol}</span>`,
+            iconSize: [36, 36],
+            iconAnchor: [18, 18],
+          }),
+        });
+        m.on("click", () => cb.current.onSelectReport?.(r));
+        m.addTo(layer);
+        m.getElement()?.setAttribute("aria-label", reportAria(r));
+      }
+    };
+    const load = async () => {
+      st.ctrl?.abort();
+      const ctrl = new AbortController();
+      st.ctrl = ctrl;
+      try {
+        const list = await listReports(bboxOf(map.getBounds()), ctrl.signal);
+        if (!ctrl.signal.aborted && Array.isArray(list)) draw(list);
+      } catch {
+        /* keep the markers already shown; the map still works without them */
+      }
+    };
+    st.schedule = (delay = FETCH_DELAY_MS) => {
+      clearTimeout(st.timer);
+      st.timer = setTimeout(load, delay);
+    };
+    map.on("moveend", () => {
+      cb.current.onViewChange?.({ bounds: map.getBounds(), center: map.getCenter() });
+      st.schedule();
+    });
+    cb.current.onViewChange?.({ bounds: map.getBounds(), center: map.getCenter() });
+    st.schedule();
     const ro = new ResizeObserver(() => map.invalidateSize());
     ro.observe(elRef.current);
     return () => {
+      clearTimeout(st.timer);
+      st.ctrl?.abort();
       ro.disconnect();
       map.remove();
+      dropRef.current = null;
       mapRef.current = null;
       pinLayer.current = routeLayer.current = reportLayer.current = null;
     };
   }, []);
 
   useEffect(() => {
-    elRef.current?.classList.toggle("is-picking", !!picking);
-  }, [picking]);
+    elRef.current?.classList.toggle("is-picking", !!picking || !!reportPin);
+  }, [picking, reportPin]);
+
+  // Refetch markers after a report or a vote changes what is active.
+  useEffect(() => {
+    reportsState.current.schedule?.(0);
+  }, [reportsVersion]);
+
+  // Draggable pin for the report flow: tap the map to move it, or drag it.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (!reportPin) {
+      dropRef.current?.remove();
+      dropRef.current = null;
+      return;
+    }
+    if (dropRef.current) {
+      dropRef.current.setLatLng([reportPin.lat, reportPin.lon]);
+      return;
+    }
+    const m = L.marker([reportPin.lat, reportPin.lon], {
+      draggable: true,
+      keyboard: false,
+      zIndexOffset: 1000,
+      title: "Report location. Drag to move.",
+      icon: L.divIcon({ className: "rpt-drop", html: '<span class="rpt-drop-dot" aria-hidden="true"></span>', iconSize: [40, 40], iconAnchor: [20, 38] }),
+    });
+    m.on("dragend", () => {
+      const ll = m.getLatLng();
+      cb.current.onReportPin?.({ lat: ll.lat, lon: ll.lng });
+    });
+    m.addTo(map);
+    dropRef.current = m;
+  }, [reportPin]);
 
   useEffect(() => {
     const map = mapRef.current;

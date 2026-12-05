@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   errorMessage, planQuery, planTrip, searchPlaces,
-  MSG_NETWORK, MSG_SERVER, MSG_SEARCH, MSG_SAME,
+  createReport, listReports, voteReport, createTrip, getTrip,
+  MSG_NETWORK, MSG_SERVER, MSG_SEARCH, MSG_SAME, MSG_REPORT_NETWORK, MSG_PHOTO_BIG, MSG_REPORT_GONE, MSG_TRIP_EXPIRED,
 } from "./api.js";
 import { DEFAULT_PREFS } from "./prefs.js";
 
@@ -61,5 +62,69 @@ describe("fetch wrappers", () => {
     vi.stubGlobal("fetch", f);
     expect(await searchPlaces("kl sentral")).toEqual([{ name: "A" }]);
     expect(f.mock.calls[0][0]).toBe("/api/search?q=kl%20sentral");
+  });
+});
+
+describe("report and trip calls", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (status, body) =>
+    vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
+  const args = { type: "blocked", lat: 3.1, lon: 101.7, note: "n", deviceId: "d", photo: null };
+
+  it("createReport sends FormData without a manual Content-Type", async () => {
+    const f = reply(201, { id: 1 });
+    vi.stubGlobal("fetch", f);
+    await createReport({ ...args, photo: new Blob(["x"], { type: "image/png" }) });
+    const [url, init] = f.mock.calls[0];
+    expect(url).toBe("/api/reports");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toBeUndefined();
+    expect(init.body.get("type")).toBe("blocked");
+    expect(init.body.get("device_id")).toBe("d");
+    expect(init.body.get("photo")).toBeTruthy();
+  });
+  it("createReport omits an absent photo and empty note", async () => {
+    const f = reply(201, {});
+    vi.stubGlobal("fetch", f);
+    await createReport({ ...args, note: "" });
+    expect(f.mock.calls[0][1].body.has("photo")).toBe(false);
+    expect(f.mock.calls[0][1].body.has("note")).toBe(false);
+  });
+  it("createReport maps network, 429, 413, 422", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("x")));
+    await expect(createReport(args)).rejects.toThrow(MSG_REPORT_NETWORK);
+    vi.stubGlobal("fetch", reply(429, { detail: "Too many reports. Try again later." }));
+    await expect(createReport(args)).rejects.toThrow("Too many reports. Try again later.");
+    vi.stubGlobal("fetch", reply(413, {}));
+    await expect(createReport(args)).rejects.toThrow(MSG_PHOTO_BIG);
+    vi.stubGlobal("fetch", reply(422, { detail: "Bad spot" }));
+    await expect(createReport(args)).rejects.toThrow("Bad spot");
+  });
+  it("listReports builds the bbox", async () => {
+    const f = reply(200, []);
+    vi.stubGlobal("fetch", f);
+    await listReports({ minLon: 101.5, minLat: 3, maxLon: 101.8, maxLat: 3.2 });
+    expect(f.mock.calls[0][0]).toBe("/api/reports?bbox=101.50000,3.00000,101.80000,3.20000");
+  });
+  it("voteReport posts JSON and maps 404 and 429", async () => {
+    const f = reply(200, { id: 5 });
+    vi.stubGlobal("fetch", f);
+    await voteReport(5, "d", true);
+    expect(f.mock.calls[0][0]).toBe("/api/reports/5/votes");
+    expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({ device_id: "d", still_there: true });
+    vi.stubGlobal("fetch", reply(404, { detail: "x" }));
+    await expect(voteReport(5, "d", false)).rejects.toThrow(MSG_REPORT_GONE);
+    vi.stubGlobal("fetch", reply(429, { detail: "Too many votes. Try again later." }));
+    await expect(voteReport(5, "d", false)).rejects.toThrow("Too many votes. Try again later.");
+  });
+  it("trips: create, get, expired, rate limited", async () => {
+    const f = reply(201, { id: "abc" });
+    vi.stubGlobal("fetch", f);
+    expect(await createTrip({ olat: 1 })).toEqual({ id: "abc" });
+    expect(f.mock.calls[0][0]).toBe("/api/trips");
+    vi.stubGlobal("fetch", reply(404, { detail: "nope" }));
+    await expect(getTrip("abc")).rejects.toThrow(MSG_TRIP_EXPIRED);
+    vi.stubGlobal("fetch", reply(429, { detail: "Too many shared trips. Try again later." }));
+    await expect(createTrip({})).rejects.toThrow("Too many shared trips. Try again later.");
   });
 });

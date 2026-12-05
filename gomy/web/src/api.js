@@ -20,21 +20,38 @@ export function planQuery(from, to, prefs, simulateRain = false) {
   return p.toString();
 }
 
-// Pure: turn a failed response into a UI message. kind is "plan" or "search".
+export const MSG_REPORT_NETWORK = "No signal. Your report was not sent. Try again.";
+export const MSG_VOTE_NETWORK = "No signal. Your answer was not sent. Try again.";
+export const MSG_PHOTO_BIG = "That photo is too large. Choose one under 5 MB.";
+export const MSG_REPORT_GONE = "This report is no longer on the map.";
+export const MSG_TRIP_EXPIRED = "This shared trip has expired.";
+
+// Pure: turn a failed response into a UI message. kind is "plan", "search",
+// "report", "vote", "trip" or "reports".
 export function errorMessage(kind, status, detail) {
+  const text = typeof detail === "string" && detail ? detail : "";
   if (kind === "search" && status >= 500) return MSG_SEARCH;
   if (status >= 500) return MSG_SERVER;
-  if (status === 422 && typeof detail === "string" && detail) return detail;
+  if (status === 413 && kind === "report") return MSG_PHOTO_BIG;
+  if (status === 404 && kind === "vote") return MSG_REPORT_GONE;
+  if (status === 404 && kind === "trip") return MSG_TRIP_EXPIRED;
+  if ((status === 422 || status === 429) && text) return text;
   return MSG_SERVER;
 }
 
-async function getJson(kind, url, signal) {
+function networkMessage(kind) {
+  if (kind === "report") return MSG_REPORT_NETWORK;
+  if (kind === "vote") return MSG_VOTE_NETWORK;
+  return MSG_NETWORK;
+}
+
+async function request(kind, url, init = {}) {
   let res;
   try {
-    res = await fetch(url, { signal });
+    res = await fetch(url, init);
   } catch (e) {
     if (e?.name === "AbortError") throw e;
-    throw new Error(MSG_NETWORK);
+    throw new Error(networkMessage(kind));
   }
   if (!res.ok) {
     let detail;
@@ -52,10 +69,44 @@ async function getJson(kind, url, signal) {
   }
 }
 
+const getJson = (kind, url, signal) => request(kind, url, { signal });
+const postJson = (kind, url, body) =>
+  request(kind, url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 export function searchPlaces(q, signal) {
   return getJson("search", `/api/search?q=${encodeURIComponent(q)}`, signal);
 }
 
 export function planTrip(from, to, prefs, simulateRain = false, signal) {
   return getJson("plan", `/api/plan?${planQuery(from, to, prefs, simulateRain)}`, signal);
+}
+
+// Reports. The photo is optional; FormData sets its own multipart Content-Type.
+export function createReport({ type, lat, lon, note, deviceId, photo }) {
+  const fd = new FormData();
+  fd.append("type", type);
+  fd.append("lat", String(lat));
+  fd.append("lon", String(lon));
+  if (note) fd.append("note", note);
+  fd.append("device_id", deviceId);
+  if (photo) fd.append("photo", photo);
+  return request("report", "/api/reports", { method: "POST", body: fd });
+}
+
+// bounds: { minLon, minLat, maxLon, maxLat }
+export function listReports(bounds, signal) {
+  const bbox = [bounds.minLon, bounds.minLat, bounds.maxLon, bounds.maxLat].map((n) => n.toFixed(5)).join(",");
+  return getJson("reports", `/api/reports?bbox=${bbox}`, signal);
+}
+
+export function voteReport(id, deviceId, stillThere) {
+  return postJson("vote", `/api/reports/${encodeURIComponent(id)}/votes`, { device_id: deviceId, still_there: !!stillThere });
+}
+
+export function createTrip(body) {
+  return postJson("trip", "/api/trips", body);
+}
+
+export function getTrip(id, signal) {
+  return getJson("trip", `/api/trips/${encodeURIComponent(id)}`, signal);
 }
