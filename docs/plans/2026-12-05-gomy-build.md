@@ -27,10 +27,10 @@ External-data facts (GTFS structure, API response shapes, demo coordinates) are 
 
 ### Task 1: Backend scaffold, data files, health endpoint
 
-**Files:** `.gitignore` (repo root), `gomy/requirements.txt`, `gomy/requirements-dev.txt`, `gomy/app.py`, `gomy/rail.zip`, `gomy/covered.json`, `gomy/tests/test_health.py`, `gomy/tests/conftest.py`, `gomy/README.md`
+**Files:** `.gitignore` (repo root), `gomy/tools/build_covered.py`, `gomy/requirements.txt`, `gomy/requirements-dev.txt`, `gomy/app.py`, `gomy/rail.zip`, `gomy/covered.json`, `gomy/tests/test_health.py`, `gomy/tests/conftest.py`, `gomy/README.md`
 
 1. Root `.gitignore`: `.venv/`, `__pycache__/`, `*.pyc`, `node_modules/`, `gomy/gomy.db`, `gomy/uploads/`, `data-staging/`, `.pytest_cache/`, `.superpowers/`. Do NOT ignore `gomy/web/dist`.
-2. Copy `data-staging/rail.zip` → `gomy/rail.zip` and `data-staging/covered.json` → `gomy/covered.json` (format: JSON list of `[lat, lon]`).
+2. Copy `data-staging/rail.zip` → `gomy/rail.zip`. Do NOT copy `data-staging/covered.json`, because it wrongly includes roads (motorways, service roads) matched by `tunnel=building_passage`. Instead, write `gomy/tools/build_covered.py`, which reads an Overpass `out geom` JSON (path given as an argument) and keeps only ways whose `highway` tag is one of `footway, path, pedestrian, steps, corridor`. It densifies each way so consecutive points are ≤ 15 m apart, rounds to 6 decimals, dedupes, and writes `gomy/covered.json` as a JSON list of `[lat, lon]`. Run it with `-I` on `data-staging/covered_raw.json`. Report the point count, and commit the script and the output.
 3. Create venv `gomy/.venv` with Python 3.14 and install the dev requirements. If `pillow` has no wheel for 3.14, report BLOCKED with the error. Do not swap versions silently.
 4. `gomy/app.py`: FastAPI app `app`. `GET /api/health` returns `{"status": "ok"}`. If `web/dist` exists, mount it as static files at `/` with `html=True`, AFTER all `/api` routes so the API wins. App must import cleanly when `web/dist` is missing.
 5. `tests/conftest.py` gives a `client` fixture (FastAPI TestClient). `tests/test_health.py` checks 200 and the body.
@@ -40,7 +40,13 @@ External-data facts (GTFS structure, API response shapes, demo coordinates) are 
 
 **Files:** `gomy/engine.py`, `gomy/tests/test_rail.py`
 
-Read the GTFS section of `data-staging/RESEARCH.md` first.
+Read the GTFS section of `data-staging/RESEARCH.md` first. Controller rulings on its gotchas:
+- `stop_times.txt` has its own `route_id` codes (AGL, KJL…) that do NOT match `routes.txt`. Always map trip → route through `trips.txt` (trip_id → route_id) and ignore any route_id column in `stop_times.txt` and `stops.txt`.
+- Open CSVs with `utf-8-sig`. Times are unpadded (`6:00:00`), so parse them to seconds and sort numerically. `stop_times` offsets from frequency-based trips are fine for ride minutes. Ignore `frequencies.txt` (the spec says waiting time is fixed).
+- Strip stop names. Normalize names for matching by uppercasing, collapsing spaces, and removing suffixes like " - REDONE". Keep the stripped original for display.
+- Shapes are `[lon, lat]` ordered per RESEARCH.md. Convert them to `[lat, lon]`. To slice a shape between two stations, take the nearest shape-point index to each station, in order.
+- Interchanges have no `parent_station` and use separate stop_ids. The name + ≤ 300 m proximity rule covers KL Sentral (KJ15 ↔ MR1, about 200 m), Pasar Seni and Masjid Jamek. Also link "PERSIARAN KLCC"/KLCC only if they are ≤ 300 m apart; otherwise don't.
+- Where the Sri Petaling line (PH) duplicates Ampang line (AG) stations with identical coordinates, treat them as interchanges via proximity. That is fine.
 
 1. `load_rail(path="rail.zip") -> Rail` parses the GTFS zip with `zipfile` + `csv` (no pandas). Load it once, lazily, and cache it at module level (`get_rail()`).
 2. Stations: one node per GTFS stop. Keep `stop_id`, `name`, `lat`, `lon`, and the routes serving it.
@@ -64,7 +70,7 @@ Read the API section of `data-staging/RESEARCH.md` for the exact URL formats and
 2. `LRUCache(maxsize)` is a thread-safe, bounded `OrderedDict` cache. Routing results use one with 2000 entries keyed by `(profile, coords rounded to 5 decimals)`. Weather uses a cache keyed by rounded (2 dp) lat/lon with a 10-minute TTL. Search uses a cache keyed by the lowercased query.
 3. `route(profile, a, b) -> {"km", "min", "path", "routed": True} | None`. `profile` is `"foot"` or `"car"`, and the URL is `https://routing.openstreetmap.de/routed-{profile}/route/v1/driving/{lon},{lat};{lon},{lat}?overview=full&geometries=geojson`. Convert the GeoJSON `[lon, lat]` coordinates to `[lat, lon]`. Return None on any error, timeout or non-"Ok" code. Never raise.
 4. `rain_now(lat, lon) -> bool | None` calls Open-Meteo with `current=precipitation,rain,showers,weather_code`. Raining = precipitation > 0 or weather_code in {51–67, 80–82, 95–99}. Returns None on failure.
-5. `search_places(q) -> list[{"name", "detail", "lat", "lon"}]` calls Nominatim with `format=jsonv2&limit=6&countrycodes=my&viewbox=101.2,3.6,102.0,2.5&bounded=1`. `name` = the result's `name`, falling back to the first part of `display_name`. `detail` = the rest of `display_name`, shortened to its first 3 comma parts after the name. Raises `SearchUnavailable` on failure, which the API turns into a 502.
+5. `search_places(q) -> list[{"name", "detail", "lat", "lon"}]` calls Nominatim with `format=jsonv2&limit=6&countrycodes=my&viewbox=101.2,3.6,102.0,2.5&bounded=1`. `name` = the result's `name`, falling back to the first part of `display_name`. `detail` = the rest of `display_name`, shortened to its first 3 comma parts after the name. Raises `SearchUnavailable` on failure, which the API turns into a 502. Nominatim keys: `lat`/`lon` are strings, so convert them to float. If `bounded=1` returns zero results, retry once with `bounded=0` (same viewbox, which still biases results) and keep only results inside the Klang Valley bounds. RESEARCH.md shows "Asia Pacific University" needs this.
 6. Covered walkways: load `covered.json` once into a grid index (cell ≈ 0.0005°). `covered_near(lat, lon)` is True if any covered point is within `COVER_RADIUS_M = 20`. `measure_cover(path) -> (covered_km, covered_paths)`. Split the path into consecutive segments. A segment counts as covered if both its endpoints are near cover. Densify long segments to ≤ 10 m first so long straight segments are judged fairly. `covered_paths` is a list of the contiguous covered sub-polylines.
 7. Tests with fake fetch functions: route parsing and coordinate flipping; route returns None on an exception and on a bad code; the cache is hit the second time (fetch called once); the LRU evicts the oldest entry; rain logic covers the precipitation and code cases plus failure → None; the search mapping, plus failure → SearchUnavailable; measure_cover on a synthetic path next to synthetic covered points (inject the points, don't rely on the real file); the rate limiter is per-host (a slow host does not block another; test with a fake clock or very short intervals).
 
