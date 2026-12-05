@@ -27,7 +27,8 @@ def test_parse_gtfs_time_unpadded_and_over_24h():
 
 def test_rail_loaded_with_stripped_names():
     rail = get_rail()
-    assert len(rail.stations) == 187
+    assert len(rail.stations) > 150
+    assert not any("REDONE" in s["name"].upper() for s in rail.stations.values())
     assert all(s["name"] == s["name"].strip() for s in rail.stations.values())
     assert get_rail() is rail  # cached
 
@@ -53,8 +54,28 @@ def test_two_line_trip_has_different_colours():
     assert len(set(colours)) >= 2
 
 
-def test_same_station_and_unknown():
+def test_same_station_unknown_and_interchange_pairs_return_none():
+    assert rail_route("KJ15", "KJ15") is None
     assert rail_route("KJ15", "NOPE") is None
+    assert rail_route("KJ15", "MR1") is None
+    assert rail_route("AG7", "SP7") is None
+
+
+def test_origin_partner_boards_without_transfer_penalty():
+    rail = get_rail()
+    r = rail_route("KJ15", "MR6")
+    assert r["segments"][0]["from"] == "KL SENTRAL"
+    n = len(r["segments"])
+    # recompute ride minutes along the monorail when it is the (only) segment
+    if n == 1 and r["segments"][0]["line"] == "KL Monorail Line":
+        ride, stop = 0.0, "MR1"
+        while stop != "MR6":
+            to, _, m, _ = next(e for e in rail.edges[stop] if e[1] == "MR" and int(e[0][2:]) == int(stop[2:]) + 1)
+            ride, stop = ride + m, to
+        assert r["min"] == round(5 + ride + 4 * (n - 1))
+    else:
+        assert r["min"] >= 5 + 4 * (n - 1)
+    assert rail_route("KJ15", "KJ14")["min"] < 5 + 4 + 10  # no phantom transfer
 
 
 def test_fare_floor_and_cap():

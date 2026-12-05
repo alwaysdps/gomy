@@ -66,6 +66,11 @@ def normalize_name(name):
     return n.strip()
 
 
+def display_name(name):
+    """Stripped GTFS name without a ' - REDONE' style suffix (case kept)."""
+    return re.sub(r"\s*-\s*REDONE$", "", re.sub(r"\s+", " ", name.strip()), flags=re.I).strip()
+
+
 def _line_name(long_name):
     n = long_name.strip()
     return n if n.lower().endswith(" line") else n + " Line"
@@ -116,7 +121,7 @@ def load_rail(path=RAIL_ZIP):
 
     for s in rows["stops"]:
         sid = s["stop_id"].strip()
-        name = s["stop_name"].strip()
+        name = display_name(s["stop_name"])
         rail.stations[sid] = {
             "stop_id": sid, "name": name, "norm": normalize_name(name),
             "lat": float(s["stop_lat"]), "lon": float(s["stop_lon"]),
@@ -218,18 +223,20 @@ def rail_route(from_stop_id, to_stop_id):
     if (from_stop_id not in rail.stations or to_stop_id not in rail.stations
             or from_stop_id == to_stop_id):
         return None
-    start = (from_stop_id, None)
-    dist = {start: 0.0}
+    # interchange partners of origin are free starting points, of destination valid ends
+    starts = [from_stop_id] + [o for o, _ in rail.links.get(from_stop_id, [])]
+    ends = {to_stop_id} | {o for o, _ in rail.links.get(to_stop_id, [])}
+    dist = {(s, None): 0.0 for s in starts}
     prev = {}  # state -> (prev_state, kind, shape_id)
-    heap = [(0.0, 0, start)]
-    counter = 1
+    heap = [(0.0, i, st) for i, st in enumerate(dist)]
+    counter = len(heap)
     goal = None
     while heap:
         d, _, state = heapq.heappop(heap)
         if d > dist.get(state, math.inf):
             continue
         stop, route = state
-        if stop == to_stop_id:
+        if stop in ends:
             goal = state
             break
         nxt = []
@@ -281,6 +288,8 @@ def rail_route(from_stop_id, to_stop_id):
             "from": rail.stations[run["stops"][0]]["name"],
             "to": rail.stations[run["stops"][-1]]["name"],
             "path": path})
+    if not segments:
+        return None
     km = round(total_km, 2)
     return {"min": int(round(dist[goal])), "km": km, "fare": rail_fare(km),
             "segments": segments}
