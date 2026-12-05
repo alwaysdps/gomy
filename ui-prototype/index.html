@@ -1,0 +1,860 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gomy â€” Routes that suit you</title>
+  <meta name="description" content="Gomy plans pedestrian-friendly trips in the Klang Valley, mixing walking, trains and e-hailing. It asks how you like to travel before showing routes.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page-bg" aria-hidden="true">
+    <span class="bg-orb bg-orb-a"></span>
+    <span class="bg-orb bg-orb-b"></span>
+    <span class="bg-grid"></span>
+  </div>
+
+  <div class="showcase">
+    <!-- ==================== LEFT: PRODUCT CONTEXT ==================== -->
+    <aside class="brief">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="13" cy="13" r="7.5" stroke="#13213C" stroke-width="2"/>
+            <path d="M18.5 18.5 24 24" stroke="#13213C" stroke-width="2" stroke-linecap="round"/>
+            <path d="M9.5 13.2 12 15.7l4.8-5.4" stroke="#0B6E61" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="brand-wordmark">
+          <span class="brand-name">Gomy</span>
+          <span class="brand-tag">Klang Valley</span>
+        </div>
+      </div>
+
+      <p class="eyebrow">A citizen-improved map</p>
+      <h1 class="hero-title">A route that suits <span class="hero-highlight">the person</span>, not just the road.</h1>
+      <p class="hero-lead">
+        Gomy plans pedestrian-friendly trips across the Klang Valley, mixing walking, trains and e-hailing.
+        It asks how you like to travel before showing routes &mdash; so the best option is the one that fits <em>you</em>.
+      </p>
+
+      <div class="feature-pills" aria-label="Key qualities">
+        <span class="feature-pill"><span class="feature-pill-dot dot-teal"></span>Preference-led</span>
+        <span class="feature-pill"><span class="feature-pill-dot dot-blue"></span>Walk + train + e-hail</span>
+        <span class="feature-pill"><span class="feature-pill-dot dot-amber"></span>Rain-aware</span>
+      </div>
+
+      <div class="principles">
+        <div class="principle">
+          <div class="principle-icon pi-teal">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h10a3 3 0 1 1 0 6H8a3 3 0 1 0 0 6h11"/></svg>
+          </div>
+          <div>
+            <p class="principle-title">You set the trade-offs</p>
+            <p class="principle-text">Money, speed, walking distance, rain and mobility preferences shape every option.</p>
+          </div>
+        </div>
+        <div class="principle">
+          <div class="principle-icon pi-blue">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 6h6a4 4 0 0 1 0 8h-4a4 4 0 0 0 0 8h6"/></svg>
+          </div>
+          <div>
+            <p class="principle-title">Real journeys, clearly explained</p>
+            <p class="principle-text">See the walk, train and e-hail mix, covered stretches, and why an option fits.</p>
+          </div>
+        </div>
+        <div class="principle">
+          <div class="principle-icon pi-ink">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h-1a4 4 0 1 0 0 8h1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8Z"/><path d="M6 1v2M10 1v2M14 1v2"/></svg>
+          </div>
+          <div>
+            <p class="principle-title">Built for the street</p>
+            <p class="principle-text">Big tap targets, readable contrast, and honest estimates for use on the move.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="brief-card">
+        <div class="brief-card-head">
+          <span class="brief-card-label">Prototype coverage</span>
+          <span class="status-chip status-built">Built screens</span>
+        </div>
+        <ul class="brief-list">
+          <li><span class="brief-check" aria-hidden="true">âœ“</span><span><strong>Preferences</strong> &mdash; priority, walking limit, rain, mobility, transport</span></li>
+          <li><span class="brief-check" aria-hidden="true">âœ“</span><span><strong>Home</strong> &mdash; map, From/To, demo trips, rain status</span></li>
+          <li><span class="brief-check" aria-hidden="true">âœ“</span><span><strong>Route options</strong> &mdash; journey strip, badges, steps, map line</span></li>
+        </ul>
+        <p class="brief-note">Based on the Gomy UI architecture (5 Dec 2026). Prices and times shown are estimates.</p>
+      </div>
+    </aside>
+
+    <!-- ==================== RIGHT: PHONE PROTOTYPE ==================== -->
+    <main class="stage">
+      <div class="phone" id="phone">
+        <div class="phone-notch" aria-hidden="true"><span class="notch-speaker"></span></div>
+
+        <div class="status-bar">
+          <span class="status-time">9:41</span>
+          <div class="status-icons" aria-hidden="true">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1" opacity=".35"/><rect x="4.5" y="4.5" width="3" height="7.5" rx="1" opacity=".35"/><rect x="9" y="2" width="3" height="10" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.4a6.5 6.5 0 0 1 4.6 1.9l-1.1 1.1A4.9 4.9 0 0 0 8 3.96 4.9 4.9 0 0 0 4.5 5.4L3.4 4.3A6.5 6.5 0 0 1 8 2.4Zm0 3.2c1.02 0 1.95.41 2.62 1.08L9.5 7.8A2.14 2.14 0 0 0 8 7.16c-.58 0-1.11.24-1.5.64L5.38 6.68A3.7 3.7 0 0 1 8 5.6Zm0 3.2c.47 0 .9.2 1.2.52L8 10.5 6.8 9.32c.3-.32.73-.52 1.2-.52Z"/></svg>
+            <svg width="26" height="12" viewBox="0 0 26 12" fill="none"><rect x=".5" y=".5" width="22" height="11" rx="3.5" stroke="currentColor" opacity=".4"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.5" fill="#13213C"/><path d="M24.5 4v4a2 2 0 0 0 0-4Z" fill="currentColor" opacity=".4"/></svg>
+          </div>
+        </div>
+
+        <!-- ==========================================================
+             SCREEN: PREFERENCES (Built)
+             ========================================================== -->
+        <section class="screen screen-active" id="screen-preferences" data-screen="preferences">
+          <div class="screen-scroll prefs-scroll">
+            <div class="prefs-top">
+              <div class="prefs-top-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#0B6E61" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/><circle cx="12" cy="7" r="2"/><circle cx="18" cy="4" r="1.5" fill="#0B6E61" stroke="none"/><circle cx="6" cy="13" r="2"/></svg>
+              </div>
+              <p class="prefs-kicker">Before we plan</p>
+              <h2 class="prefs-title">How do you like to travel?</h2>
+              <p class="prefs-sub">Gomy remembers this. You can change it any time.</p>
+            </div>
+
+            <div class="pref-group">
+              <div class="pref-group-head">
+                <span class="pref-group-num">1</span>
+                <div>
+                  <p class="pref-group-title">Priority</p>
+                  <p class="pref-group-hint">What matters most for this trip?</p>
+                </div>
+              </div>
+              <div class="chip-row" role="radiogroup" aria-label="Priority">
+                <button class="chip" role="radio" aria-checked="false" data-pref="priority" data-value="budget">Save money</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="priority" data-value="fastest">Get there fast</button>
+                <button class="chip chip-on" role="radio" aria-checked="true" data-pref="priority" data-value="mix">A mix</button>
+              </div>
+            </div>
+
+            <div class="pref-group">
+              <div class="pref-group-head">
+                <span class="pref-group-num">2</span>
+                <div>
+                  <p class="pref-group-title">Walking limit</p>
+                  <p class="pref-group-hint">How far are you happy to walk?</p>
+                </div>
+              </div>
+              <div class="chip-row" role="radiogroup" aria-label="Walking limit">
+                <button class="chip" role="radio" aria-checked="false" data-pref="walk" data-value="little">Up to 500 m</button>
+                <button class="chip chip-on" role="radio" aria-checked="true" data-pref="walk" data-value="some">Up to 1.2 km</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="walk" data-value="lots">Up to 2.5 km</button>
+              </div>
+            </div>
+
+            <div class="pref-group">
+              <div class="pref-group-head">
+                <span class="pref-group-num">3</span>
+                <div>
+                  <p class="pref-group-title">Rain</p>
+                  <p class="pref-group-hint">When it's wet, should we keep you covered?</p>
+                </div>
+              </div>
+              <div class="chip-row" role="radiogroup" aria-label="Rain preference">
+                <button class="chip chip-on" role="radio" aria-checked="true" data-pref="keep_dry" data-value="true">Keep me dry</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="keep_dry" data-value="false">I don't mind</button>
+              </div>
+            </div>
+
+            <div class="pref-group">
+              <div class="pref-group-head">
+                <span class="pref-group-num">4</span>
+                <div>
+                  <p class="pref-group-title">OKU / accessibility needs</p>
+                  <p class="pref-group-hint">We'll tailor routes for your needs. Stairs, lifts and kerbs are not checked yet.</p>
+                </div>
+              </div>
+              <div class="chip-row chip-row-wrap" role="radiogroup" aria-label="OKU and accessibility needs">
+                <button class="chip chip-on" role="radio" aria-checked="true" data-pref="oku" data-value="none">No specific needs</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="oku" data-value="wheelchair">Wheelchair / stroller</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="oku" data-value="low_vision">Low vision</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="oku" data-value="slow_pace">Elderly / slow pace</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="oku" data-value="heavy_bags">Heavy bags</button>
+              </div>
+            </div>
+
+            <div class="pref-group">
+              <div class="pref-group-head">
+                <span class="pref-group-num">5</span>
+                <div>
+                  <p class="pref-group-title">Sidewalk comfort</p>
+                  <p class="pref-group-hint">Choose routes with more shade, safer crossings and better sidewalks when available.</p>
+                </div>
+              </div>
+              <div class="chip-row" role="radiogroup" aria-label="Sidewalk comfort">
+                <button class="chip chip-on" role="radio" aria-checked="true" data-pref="shade" data-value="true">Prefer shade &amp; sidewalks</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="shade" data-value="false">No preference</button>
+              </div>
+            </div>
+
+            <div class="pref-group">
+              <div class="pref-group-head">
+                <span class="pref-group-num">6</span>
+                <div>
+                  <p class="pref-group-title">Rest &amp; pace</p>
+                  <p class="pref-group-hint">Helpful for OKU users, seniors, and anyone who needs breaks.</p>
+                </div>
+              </div>
+              <div class="chip-row" role="radiogroup" aria-label="Rest and pace">
+                <button class="chip chip-on" role="radio" aria-checked="true" data-pref="rest" data-value="true">Suggest rest points</button>
+                <button class="chip" role="radio" aria-checked="false" data-pref="rest" data-value="false">No rest points needed</button>
+              </div>
+              <div class="chip-row" role="radiogroup" aria-label="Easy read display" style="margin-top:10px;">
+                <button class="chip" role="radio" aria-checked="false" data-pref="easyread" data-value="true">Easy read (bigger text)</button>
+                <button class="chip chip-on" role="radio" aria-checked="true" data-pref="easyread" data-value="false">Standard text</button>
+              </div>
+            </div>
+
+            <div class="pref-group">
+              <div class="pref-group-head">
+                <span class="pref-group-num">7</span>
+                <div>
+                  <p class="pref-group-title">Transport</p>
+                  <p class="pref-group-hint">Built for pedestrians. Pick one or more ways to get around.</p>
+                </div>
+              </div>
+              <div class="chip-row" role="group" aria-label="Transport options">
+                <button class="chip chip-on chip-multi" aria-pressed="true" data-pref="walkMode" data-value="true">
+                  <svg class="chip-check" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  Walk only
+                </button>
+                <button class="chip chip-on chip-multi" aria-pressed="true" data-pref="train" data-value="true">
+                  <svg class="chip-check" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  Train
+                </button>
+                <button class="chip chip-on chip-multi" aria-pressed="true" data-pref="ehail" data-value="true">
+                  <svg class="chip-check" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  Grab / Bolt
+                </button>
+              </div>
+            </div>
+
+            <div class="prefs-footer">
+              <button class="btn-primary" id="btnShowRoutes">
+                <span>Show routes</span>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </button>
+              <p class="prefs-footer-note">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" style="vertical-align:-2px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+                Saved on this device. You can change it any time.
+              </p>
+            </div>
+          </div>
+        </section>
+        <!-- ==========================================================
+             SCREEN: HOME (Built) - Map + planner, no results yet
+             ========================================================== -->
+        <section class="screen" id="screen-home" data-screen="home">
+          <!-- Map (top 40%) -->
+          <div class="map-area" aria-label="Map of Kuala Lumpur">
+            <div id="homeMap" class="live-map" role="img" aria-label="Live map showing Kuala Lumpur"></div>
+
+            <!-- Map top bar -->
+            <div class="map-topbar">
+              <div class="map-brand">
+                <span class="map-brand-dot" aria-hidden="true"></span>
+                <span class="map-brand-name">Gomy</span>
+              </div>
+              <button class="pref-summary-btn" id="btnOpenPrefs" aria-label="Change preferences">
+                <span id="prefSummaryLabel">A mix</span>
+                <span class="pref-summary-sep" aria-hidden="true">·</span>
+                <span class="pref-summary-change">change</span>
+              </button>
+            </div>
+
+            <div class="map-attribution">
+              <span>© OpenStreetMap contributors</span>
+            </div>
+
+            <div class="map-locate-fab" aria-hidden="true" title="Map area">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+            </div>
+          </div>
+          <!-- Planner panel (bottom 60%) -->
+          <div class="panel">
+            <div class="panel-handle" aria-hidden="true"></div>
+            <div class="panel-scroll">
+              <div class="panel-head">
+                <div>
+                  <p class="panel-title">Plan a trip</p>
+                  <p class="panel-sub">Walking, trains and e-hailing across the Klang Valley.</p>
+                  <div class="oku-home-pill" id="okuHomePill" style="display:none;" aria-live="polite">
+                    <span class="oku-home-pill-dot" aria-hidden="true"></span>
+                    <span id="okuHomePillText">OKU-friendly mode on</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Rain status line -->
+              <div class="rain-status" id="rainStatus">
+                <span class="rain-status-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19v2M8 13v2M16 19v2M16 13v2M12 21v2M12 15v2"/><path d="M20 16.6A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/></svg>
+                </span>
+                <span class="rain-status-text" id="rainStatusText">No rain at your start now</span>
+                <span class="rain-status-badge" id="rainStatusBadge" style="display:none;">Simulated</span>
+              </div>
+
+              <!-- Place fields -->
+              <div class="place-fields">
+                <div class="place-field">
+                  <label class="place-label" for="fromInput">
+                    <span class="place-dot place-dot-start" aria-hidden="true"></span>
+                    From
+                  </label>
+                  <div class="place-input-wrap">
+                    <input id="fromInput" class="place-input" type="text" placeholder="Search a place or pick on map" value="KL Sentral" autocomplete="off">
+                    <div class="place-actions">
+                      <button class="small-btn" id="btnFromMap" type="button">On map</button>
+                      <button class="small-btn small-btn-icon" id="btnFromLocation" type="button" aria-label="Use my location" title="Use my location">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="place-divider" aria-hidden="true">
+                  <div class="place-divider-line"></div>
+                </div>
+
+                <div class="place-field">
+                  <label class="place-label" for="toInput">
+                    <span class="place-dot place-dot-end" aria-hidden="true"></span>
+                    To
+                  </label>
+                  <div class="place-input-wrap">
+                    <input id="toInput" class="place-input" type="text" placeholder="Search a place or pick on map" value="Bukit Bintang" autocomplete="off">
+                    <div class="place-actions">
+                      <button class="small-btn" id="btnToMap" type="button">On map</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <p class="field-hint" id="mapPickHint" aria-live="polite"></p>
+
+              <!-- Demo trips -->
+              <div class="demo-trips">
+                <p class="demo-trips-label">Or try a trip:</p>
+                <div class="demo-chips">
+                  <button class="demo-chip" data-demo="apu">APU to KLCC</button>
+                  <button class="demo-chip demo-chip-active" data-demo="sentral">KL Sentral to Bukit Bintang</button>
+                  <button class="demo-chip" data-demo="um">UM to Bukit Bintang</button>
+                </div>
+              </div>
+
+              <!-- Rain demo switch -->
+              <div class="demo-switch-row">
+                <div class="demo-switch-text">
+                  <p class="demo-switch-title">Pretend it's raining</p>
+                  <p class="demo-switch-sub">Demo tool only. Hide it in a real product.</p>
+                </div>
+                <label class="toggle" aria-label="Pretend it's raining">
+                  <input type="checkbox" class="toggle-input" id="simulateRain">
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <button class="btn-primary btn-find" id="btnFindRoutes">
+                <span>Find routes</span>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </button>
+              <p class="estimate-footnote">Prices and times are estimates, not live.</p>
+            </div>
+          </div>
+
+          <!-- Loading overlay -->
+          <div class="loading-overlay" id="loadingOverlay" aria-hidden="true">
+            <div class="loading-card" role="status" aria-live="polite">
+              <div class="loading-spinner" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <p class="loading-title">Finding routes</p>
+              <p class="loading-text">A new trip can take about 10 seconds.</p>
+              <div class="loading-bars" aria-hidden="true">
+                <div class="loading-bar"></div>
+                <div class="loading-bar loading-bar-short"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==========================================================
+             SCREEN: ROUTE OPTIONS (Built)
+             ========================================================== -->
+        <section class="screen" id="screen-results" data-screen="results">
+          <!-- Map (top 40%) with selected route drawn -->
+          <div class="map-area" aria-label="Map showing the selected route">
+            <div id="resultsMap" class="live-map" role="img" aria-label="Live map showing selected route"></div>
+
+            <!-- Map top bar -->
+            <div class="map-topbar">
+              <button class="map-back-btn" id="btnBackToHome" aria-label="Back to planner">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+              </button>
+              <div class="map-trip-pill" id="mapTripPill">
+                <span class="map-trip-pill-dot" aria-hidden="true"></span>
+                <span class="map-trip-pill-text">KL Sentral <span class="map-trip-arrow">→</span> Bukit Bintang</span>
+              </div>
+              <button class="pref-summary-btn pref-summary-btn-compact" id="btnOpenPrefsFromResults" aria-label="Change preferences">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM8 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/></svg>
+              </button>
+            </div>
+
+            <div class="map-attribution">
+              <span>© OpenStreetMap contributors</span>
+            </div>
+          </div>
+          <!-- Results panel -->
+          <div class="panel panel-results">
+            <div class="panel-handle" aria-hidden="true"></div>
+            <div class="panel-scroll panel-scroll-results">
+
+              <div class="results-head">
+                <div>
+                  <p class="panel-title">Route options</p>
+                  <p class="panel-sub" id="resultsSummary">Best for an <strong id="resultsPriorityLabel">a mix</strong> priority · <span id="resultsCount">2</span> options</p>
+                  <p class="results-oku-note" id="resultsOkuNote" style="display:none;"></p>
+                </div>
+              </div>
+
+              <!-- Notices / rain / mobility -->
+              <div class="notices" id="noticesArea">
+                <div class="rain-status rain-status-inline" id="rainStatusResults">
+                  <span class="rain-status-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16.6A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/></svg>
+                  </span>
+                  <span class="rain-status-text" id="rainStatusResultsText">No rain at your start now</span>
+                </div>
+                <div class="notice notice-mobility" id="mobilityNotice" style="display:none;">
+                  <span class="notice-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l.01 0M12 16h.01"/></svg>
+                  </span>
+                  <p><span id="mobilityNoticeText">Stairs, lifts and kerbs are not checked yet. Gomy only keeps walking short.</span></p>
+                </div>
+              </div>
+
+              <!-- Option cards -->
+              <div class="option-cards" id="optionCards">
+
+                <!-- OPTION A: Train + Walk (selected) -->
+                <article class="option-card option-card-selected" data-option="a" tabindex="0" role="button" aria-pressed="true" aria-label="Train plus walk, 19 minutes, about RM1.60, fastest and cheapest. Selected.">
+                  <div class="option-card-main">
+                    <div class="option-card-top">
+                      <div class="option-card-heading">
+                        <p class="option-name">Train + Walk</p>
+                        <p class="option-modes">Walk Â· <span class="line-dot" style="--line:#047940"></span>Kajang line Â· Walk</p>
+                      </div>
+                      <div class="option-price">
+                        <p class="option-price-value">~RM1.60</p>
+                        <p class="option-price-label">estimate</p>
+                      </div>
+                    </div>
+
+                    <div class="option-metrics">
+                      <div class="option-time">
+                        <span class="option-time-value">19</span>
+                        <span class="option-time-unit">min</span>
+                      </div>
+                      <div class="option-metrics-divider"></div>
+                      <div class="option-metric">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>
+                        <span>60 m walk</span>
+                      </div>
+                      <div class="option-metric option-metric-cover">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 14 12 6l8 8"/><path d="M12 6v14"/></svg>
+                        <span>40 m covered</span>
+                      </div>
+                    </div>
+
+                    <!-- Journey strip -->
+                    <div class="journey-strip" aria-label="Journey breakdown: 3 minutes walk, 14 minutes train, 2 minutes walk">
+                      <div class="js-seg js-walk" style="flex:3" title="Walk 3 min"><span class="js-label">3</span></div>
+                      <div class="js-seg js-train" style="flex:14; --line:#047940" title="Kajang line 14 min"><span class="js-label">14</span></div>
+                      <div class="js-seg js-walk" style="flex:2" title="Walk 2 min"><span class="js-label">2</span></div>
+                    </div>
+                    <div class="journey-strip-legend" aria-hidden="true">
+                      <span><span class="legend-swatch swatch-walk"></span>Walk</span>
+                      <span><span class="legend-swatch swatch-train" style="--line:#047940"></span>Kajang line</span>
+                    </div>
+
+                    <div class="option-badges">
+                      <span class="badge">Fastest</span>
+                      <span class="badge">Cheapest</span>
+                    </div>
+                  </div>
+
+                  <!-- Expanded steps -->
+                  <div class="option-steps" id="stepsA">
+                    <div class="steps-head">
+                      <p class="steps-title">Steps</p>
+                      <p class="steps-sub">In order</p>
+                    </div>
+                    <ol class="step-list">
+                      <li class="step-row">
+                        <span class="step-icon step-icon-walk" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-5 1-3 2 2 1 4M10 12l-2 2M12 12l2-2"/></svg>
+                        </span>
+                        <div class="step-body">
+                          <p class="step-action">Walk to Muzium Negara</p>
+                          <p class="step-meta">40 m Â· 3 min Â· <span class="cover-good">40 m covered</span></p>
+                        </div>
+                      </li>
+                      <li class="step-row">
+                        <span class="step-icon step-icon-train" style="--line:#047940" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="6" y="4" width="12" height="13" rx="3"/><path d="M9 17l-1 2M15 17l1 2M9 9h6"/></svg>
+                        </span>
+                        <div class="step-body">
+                          <p class="step-action">Kajang line to Bukit Bintang</p>
+                          <p class="step-meta">2 stops Â· 14 min Â· ~RM1.60 fare</p>
+                          <p class="step-detail"><span class="line-pill" style="--line:#047940">Kajang line</span> Muzium Negara â†’ Bukit Bintang</p>
+                        </div>
+                      </li>
+                      <li class="step-row">
+                        <span class="step-icon step-icon-walk" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-5 1-3 2 2 1 4M10 12l-2 2M12 12l2-2"/></svg>
+                        </span>
+                        <div class="step-body">
+                          <p class="step-action">Walk to destination</p>
+                          <p class="step-meta">20 m Â· 2 min Â· open air</p>
+                        </div>
+                      </li>
+                    </ol>
+                  </div>
+                </article>
+
+                <!-- OPTION B: Grab/Bolt -->
+                <article class="option-card" data-option="b" tabindex="0" role="button" aria-pressed="false" aria-label="Grab or Bolt, 20 minutes, about RM10 to RM19, least walking.">
+                  <div class="option-card-main">
+                    <div class="option-card-top">
+                      <div class="option-card-heading">
+                        <p class="option-name">Grab / Bolt</p>
+                        <p class="option-modes">Door to door, no train</p>
+                      </div>
+                      <div class="option-price">
+                        <p class="option-price-value">~RM10â€“19</p>
+                        <p class="option-price-label">estimate</p>
+                      </div>
+                    </div>
+
+                    <div class="option-metrics">
+                      <div class="option-time">
+                        <span class="option-time-value">20</span>
+                        <span class="option-time-unit">min</span>
+                      </div>
+                      <div class="option-metrics-divider"></div>
+                      <div class="option-metric">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>
+                        <span>0 m walk</span>
+                      </div>
+                      <div class="option-metric option-metric-muted">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 12h18"/></svg>
+                        <span>No cover needed</span>
+                      </div>
+                    </div>
+
+                    <!-- Journey strip -->
+                    <div class="journey-strip" aria-label="Journey breakdown: 20 minutes e-hailing">
+                      <div class="js-seg js-ehail" style="flex:20" title="Grab/Bolt 20 min"><span class="js-label">20 min</span></div>
+                    </div>
+                    <div class="journey-strip-legend" aria-hidden="true">
+                      <span><span class="legend-swatch swatch-ehail"></span>Grab / Bolt</span>
+                    </div>
+
+                    <div class="option-badges">
+                      <span class="badge">Least walking</span>
+                    </div>
+                  </div>
+
+                  <!-- Expanded steps (hidden until selected) -->
+                  <div class="option-steps" id="stepsB" style="display:none;">
+                    <div class="steps-head">
+                      <p class="steps-title">Steps</p>
+                      <p class="steps-sub">In order</p>
+                    </div>
+                    <ol class="step-list">
+                      <li class="step-row">
+                        <span class="step-icon step-icon-ehail" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2-4H7l-2 4v5Z"/><circle cx="8.5" cy="17" r="1.5"/><circle cx="15.5" cy="17" r="1.5"/></svg>
+                        </span>
+                        <div class="step-body">
+                          <p class="step-action">Grab / Bolt to Bukit Bintang</p>
+                          <p class="step-meta">2.4 km Â· 20 min Â· ~RM10â€“19</p>
+                          <p class="step-detail">Picked up near KL Sentral. Traffic not included.</p>
+                        </div>
+                      </li>
+                    </ol>
+                  </div>
+                </article>
+
+                <!-- OPTION C: Walk only -->
+                <article class="option-card" data-option="c" tabindex="0" role="button" aria-pressed="false" aria-label="Walk only, 28 minutes, free, 2.1 kilometres walk.">
+                  <div class="option-card-main">
+                    <div class="option-card-top">
+                      <div class="option-card-heading">
+                        <p class="option-name">Walk only</p>
+                        <p class="option-modes">Pedestrian route, no transfers</p>
+                      </div>
+                      <div class="option-price">
+                        <p class="option-price-value">Free</p>
+                        <p class="option-price-label">estimate</p>
+                      </div>
+                    </div>
+
+                    <div class="option-metrics">
+                      <div class="option-time">
+                        <span class="option-time-value">28</span>
+                        <span class="option-time-unit">min</span>
+                      </div>
+                      <div class="option-metrics-divider"></div>
+                      <div class="option-metric">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>
+                        <span>2.1 km walk</span>
+                      </div>
+                      <div class="option-metric option-metric-cover">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 14 12 6l8 8"/><path d="M12 6v14"/></svg>
+                        <span>0.8 km covered</span>
+                      </div>
+                    </div>
+
+                    <!-- Journey strip -->
+                    <div class="journey-strip" aria-label="Journey breakdown: 28 minutes walking">
+                      <div class="js-seg js-walk" style="flex:28" title="Walk 28 min"><span class="js-label">28 min walk</span></div>
+                    </div>
+                    <div class="journey-strip-legend" aria-hidden="true">
+                      <span><span class="legend-swatch swatch-walk"></span>Walk</span>
+                      <span><span class="legend-swatch" style="background:#2BB3A0;"></span>Covered stretch</span>
+                    </div>
+
+                    <div class="option-badges">
+                      <span class="badge">Cheapest</span>
+                    </div>
+                  </div>
+
+                  <div class="option-steps" id="stepsC" style="display:none;">
+                    <div class="steps-head">
+                      <p class="steps-title">Steps</p>
+                      <p class="steps-sub">In order</p>
+                    </div>
+                    <ol class="step-list">
+                      <li class="step-row">
+                        <span class="step-icon step-icon-walk" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-5 1-3 2 2 1 4M10 12l-2 2M12 12l2-2"/></svg>
+                        </span>
+                        <div class="step-body">
+                          <p class="step-action">Walk via Jalan Tun Sambanthan</p>
+                          <p class="step-meta">0.9 km · 12 min · <span class="cover-good">0.4 km covered</span></p>
+                        </div>
+                      </li>
+                      <li class="step-row">
+                        <span class="step-icon step-icon-walk" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-5 1-3 2 2 1 4M10 12l-2 2M12 12l2-2"/></svg>
+                        </span>
+                        <div class="step-body">
+                          <p class="step-action">Continue through Bukit Bintang area</p>
+                          <p class="step-meta">1.2 km · 16 min · <span class="cover-good">0.4 km covered</span></p>
+                          <p class="step-detail">Uses pedestrian paths where available. Cover is measured, not guaranteed.</p>
+                        </div>
+                      </li>
+                    </ol>
+                  </div>
+                </article>
+
+                <!-- OPTION D: Shaded sidewalk route -->
+                <article class="option-card" data-option="d" tabindex="0" role="button" aria-pressed="false" aria-label="Shaded sidewalk route, 31 minutes, free, 2.3 kilometres walk, more shade and sidewalks.">
+                  <div class="option-card-main">
+                    <div class="option-card-top">
+                      <div class="option-card-heading">
+                        <p class="option-name">Shaded sidewalk route</p>
+                        <p class="option-modes">More shade · better sidewalks · fewer exposed crossings</p>
+                      </div>
+                      <div class="option-price">
+                        <p class="option-price-value">Free</p>
+                        <p class="option-price-label">estimate</p>
+                      </div>
+                    </div>
+
+                    <div class="option-metrics">
+                      <div class="option-time">
+                        <span class="option-time-value">31</span>
+                        <span class="option-time-unit">min</span>
+                      </div>
+                      <div class="option-metrics-divider"></div>
+                      <div class="option-metric">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>
+                        <span>2.3 km walk</span>
+                      </div>
+                      <div class="option-metric option-metric-cover">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 14 12 6l8 8"/><path d="M12 6v14"/></svg>
+                        <span>1.4 km shaded/covered</span>
+                      </div>
+                    </div>
+
+                    <div class="journey-strip" aria-label="Journey breakdown: 31 minutes walking with shaded segments">
+                      <div class="js-seg js-walk" style="flex:12" title="Walk 12 min"><span class="js-label">12</span></div>
+                      <div class="js-seg" style="flex:10; background:#BFE6D8; color:#1E6E60;" title="Shaded sidewalk 10 min"><span class="js-label" style="color:#1E6E60;text-shadow:none;">shade</span></div>
+                      <div class="js-seg js-walk" style="flex:9" title="Walk 9 min"><span class="js-label">9</span></div>
+                    </div>
+                    <div class="journey-strip-legend" aria-hidden="true">
+                      <span><span class="legend-swatch swatch-walk"></span>Walk</span>
+                      <span><span class="legend-swatch" style="background:#9FDCC8;"></span>Shaded sidewalk</span>
+                    </div>
+
+                    <div class="option-badges">
+                      <span class="badge">Most shade</span>
+                      <span class="badge">Better sidewalks</span>
+                    </div>
+                  </div>
+
+                  <div class="option-steps" id="stepsD" style="display:none;">
+                    <div class="steps-head">
+                      <p class="steps-title">Steps</p>
+                      <p class="steps-sub">In order</p>
+                    </div>
+                    <ol class="step-list">
+                      <li class="step-row">
+                        <span class="step-icon step-icon-walk" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-5 1-3 2 2 1 4M10 12l-2 2M12 12l2-2"/></svg>
+                        </span>
+                        <div class="step-body">
+                          <p class="step-action">Walk via shaded sidewalks on Jalan Stesen Sentral</p>
+                          <p class="step-meta">0.8 km · 11 min · <span class="cover-good">mostly shaded</span></p>
+                        </div>
+                      </li>
+                      <li class="step-row">
+                        <span class="step-icon step-icon-walk" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-5 1-3 2 2 1 4M10 12l-2 2M12 12l2-2"/></svg>
+                        </span>
+                        <div class="step-body">
+                          <p class="step-action">Use covered pedestrian path toward Bukit Bintang</p>
+                          <p class="step-meta">1.5 km · 20 min · <span class="cover-good">1.0 km shaded/covered</span></p>
+                          <p class="step-detail">Prioritises sidewalks and shade where map data is available.</p>
+                        </div>
+                      </li>
+                    </ol>
+                  </div>
+                </article>
+              </div>
+
+              <div class="results-action">
+                <button class="btn-primary" id="btnStartJourney">
+                  <span>Start journey</span>
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                </button>
+                <p class="results-action-note" id="startJourneyNote">Train + Walk · 19 min · ~RM1.60</p>
+              </div>
+
+              <p class="results-footnote">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" style="vertical-align:-2px; flex-shrink:0;"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l.01 0M12 16h.01"/></svg>
+                <span>Routes follow walkable roads/paths (OpenStreetMap routing). Prices and times are estimates, not live. Gomy does not check stairs, lifts or kerbs.</span>
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==========================================================
+             SCREEN: JOURNEY (active guidance, prototype)
+             ========================================================== -->
+        <section class="screen" id="screen-journey" data-screen="journey">
+                    <div class="journey-live">
+            <div id="journeyMap" class="live-map live-map-journey" role="img" aria-label="Live journey map"></div>
+
+            <!-- Top overlay -->
+            <div class="live-topbar">
+              <button class="map-back-btn" id="btnEndJourney" aria-label="End journey">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+              </button>
+              <div class="live-pill">
+                <span class="live-pill-dot" aria-hidden="true"></span>
+                <span id="journeyPillText">Waiting for location</span>
+                <button class="live-pill-action" id="btnRetryLocation" type="button" style="display:none;">Enable</button>
+              </div>
+              <button class="map-back-btn" id="btnJourneyQuiet" aria-label="Mute guidance" aria-pressed="false">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15 9a4 4 0 0 1 0 6"/></svg>
+              </button>
+            </div>
+
+            <!-- Compact instruction card -->
+            <div class="live-instruction" id="journeyInstruction">
+              <div class="live-instruction-icon" id="journeyInstructionIcon">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#1D4ED8" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l2-5 1-3 2 2 1 4M10 12l-2 2M12 12l2-2"/></svg>
+              </div>
+              <div class="live-instruction-text">
+                <p class="live-instruction-distance" id="journeyStepDistance">Now</p>
+                <p class="live-instruction-action" id="journeyStepAction">Walk to Muzium Negara</p>
+                <p class="live-instruction-meta" id="journeyStepMeta">40 m · about 3 min · covered walkway ahead</p>
+              </div>
+            </div>
+
+            <!-- Compact bottom sheet -->
+            <div class="live-sheet">
+              <div class="live-sheet-handle" aria-hidden="true"></div>
+              <div class="live-sheet-main">
+                <div class="live-sheet-left">
+                  <div class="live-eta-row">
+                    <span class="live-eta-value" id="journeyEta">19</span>
+                    <span class="live-eta-unit">min</span>
+                    <span class="live-eta-dot" aria-hidden="true"></span>
+                    <span class="live-eta-dest" id="journeySub">to Bukit Bintang</span>
+                  </div>
+                  <p class="live-next" id="journeyNext">Next: Take Kajang line to Bukit Bintang</p>
+                </div>
+                <button class="live-end-btn" id="btnEndJourneySecondary">End</button>
+              </div>
+              <div class="live-progress" aria-label="Journey progress">
+                <div class="live-progress-bar"><span class="live-progress-fill" id="journeyProgressFill" style="width:8%"></span></div>
+                <div class="live-progress-meta">
+                  <span id="journeyProgressText">Step 1 of 3</span>
+                  <span id="journeyArrival">Moves when you move</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="map-attribution map-attribution-live">
+              <span>© OpenStreetMap contributors</span>
+            </div>
+          </div></section>
+
+      </div>
+
+      <!-- Prototype screen switcher -->
+      <div class="proto-controls" aria-label="Prototype screen switcher">
+        <span class="proto-label">Screen</span>
+        <div class="proto-tabs" id="protoTabs">
+          <button class="proto-tab proto-tab-active" data-target="preferences">Preferences</button>
+          <button class="proto-tab" data-target="home">Home</button>
+          <button class="proto-tab" data-target="results">Route options</button>
+        </div>
+      </div>
+      <p class="proto-caption">Interactive prototype &middot; Built screens from the Gomy UI architecture</p>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
