@@ -15,7 +15,7 @@ except Exception:  # pragma: no cover
     gtfs_realtime_pb2 = None
 
 USER_AGENT = "Gomy/0.1 (hackathon demo)"
-BASE_URL = "https://api.data.gov.my/gtfs-realtime/vehicle-position"
+BASE_URL = "https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana"
 TTL_S = 30
 MAX_CACHE = 16
 
@@ -58,7 +58,7 @@ def list_categories():
 
 
 def _fetch_pb(category):
-    url = f"{BASE_URL}/{category}"
+    url = f"{BASE_URL}?category={category}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=20) as resp:
         return resp.read()
