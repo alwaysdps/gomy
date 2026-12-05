@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import Preferences from "./Preferences.jsx";
-import { loadPrefs, savePrefs, priorityLabel } from "./prefs.js";
+import MapView from "./MapView.jsx";
+import PlaceField from "./PlaceField.jsx";
+import { loadPrefs, savePrefs, priorityLabel, DEFAULT_PREFS } from "./prefs.js";
+import { planTrip } from "./api.js";
+import { DEMO_TRIPS, inKlangValley } from "./geo.js";
+
+const MSG_OUTSIDE = "Gomy only covers the Klang Valley for now. Choose two places there.";
 
 export default function App() {
   const [initial] = useState(() => loadPrefs());
@@ -9,6 +15,14 @@ export default function App() {
   const headerBtn = useRef(null);
   const wasEditing = useRef(editing);
 
+  const [from, setFrom] = useState(null);
+  const [to, setTo] = useState(null);
+  const [picking, setPicking] = useState(null);
+  const [pickMsg, setPickMsg] = useState({ field: null, text: "" });
+  const [rain, setRain] = useState(false);
+  const [plan, setPlan] = useState({ status: "idle", result: null, error: null });
+  const requestId = useRef(0);
+
   // After the dialog closes, put focus on the header button (it may not exist
   // yet at mount on the first visit, so Preferences cannot do this alone).
   useEffect(() => {
@@ -16,12 +30,50 @@ export default function App() {
     wasEditing.current = editing;
   }, [editing]);
 
+  // Plan whenever both places (or prefs, or the rain demo) change; ignore stale replies.
+  useEffect(() => {
+    const id = ++requestId.current;
+    if (!from || !to) {
+      setPlan({ status: "idle", result: null, error: null });
+      return;
+    }
+    setPlan({ status: "loading", result: null, error: null });
+    planTrip(from, to, prefs ?? DEFAULT_PREFS, rain)
+      .then((result) => {
+        if (id === requestId.current) setPlan({ status: "done", result, error: null });
+      })
+      .catch((e) => {
+        if (id === requestId.current) setPlan({ status: "error", result: null, error: e.message });
+      });
+  }, [from, to, prefs, rain]);
+
   const visible = prefs ? `Priority: ${priorityLabel(prefs.priority)}` : "";
 
   function save(next) {
     savePrefs(next);
     setPrefs(next);
     setEditing(false);
+  }
+
+  function setPlace(field, place) {
+    (field === "from" ? setFrom : setTo)(place);
+    setPicking(null);
+    setPickMsg({ field: null, text: "" });
+  }
+
+  function onPick({ lat, lon }) {
+    const field = picking;
+    if (!inKlangValley(lat, lon)) {
+      setPickMsg({ field, text: MSG_OUTSIDE });
+      setPicking(null);
+      return;
+    }
+    setPlace(field, { name: "Pinned on map", lat, lon });
+  }
+
+  function togglePicking(field) {
+    setPickMsg({ field: null, text: "" });
+    setPicking((p) => (p === field ? null : field));
   }
 
   return (
@@ -43,12 +95,78 @@ export default function App() {
 
       <main className="layout" inert={editing} aria-hidden={editing || undefined}>
         <section className="panel" aria-label="Plan your trip">
-          {/* Tasks 8-10: place fields, demo trips, options and steps go here. */}
-          <p className="placeholder">Your trip planner will appear here.</p>
+          <PlaceField
+            label="From"
+            value={from}
+            onChange={(p) => setPlace("from", p)}
+            picking={picking === "from"}
+            onTogglePicking={() => togglePicking("from")}
+            showLocation
+            externalMessage={pickMsg.field === "from" ? pickMsg.text : ""}
+          />
+          <button
+            type="button"
+            className="btn-field swap"
+            disabled={!from && !to}
+            onClick={() => {
+              setFrom(to);
+              setTo(from);
+              setPicking(null);
+            }}
+          >
+            Swap
+          </button>
+          <PlaceField
+            label="To"
+            value={to}
+            onChange={(p) => setPlace("to", p)}
+            picking={picking === "to"}
+            onTogglePicking={() => togglePicking("to")}
+            externalMessage={pickMsg.field === "to" ? pickMsg.text : ""}
+          />
+
+          {(!from || !to) && (
+            <div className="demo">
+              <p className="demo-title">Or try a trip:</p>
+              <div className="chips">
+                {DEMO_TRIPS.map((t) => (
+                  <button
+                    key={t.label}
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      setFrom(t.from);
+                      setTo(t.to);
+                      setPicking(null);
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={rain}
+            className="switch"
+            onClick={() => setRain((r) => !r)}
+          >
+            <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
+            <span>Pretend it's raining (demo)</span>
+            <span className="switch-state">{rain ? "On" : "Off"}</span>
+          </button>
+
+          {/* Task 9 renders the options here. */}
+          <div role="status" className="plan-status">
+            {plan.status === "loading" && <p className="hint">Finding routes…</p>}
+            {plan.status === "done" && <p className="hint">Routes found: {plan.result?.options?.length ?? 0}.</p>}
+          </div>
+          {plan.status === "error" && <p className="field-error" role="alert">{plan.error}</p>}
         </section>
-        <div className="map-region" id="map" role="region" aria-label="Map">
-          {/* Task 8: Leaflet map mounts here. */}
-        </div>
+        <MapView from={from} to={to} picking={picking} onPick={onPick} />
       </main>
 
       {editing && (
