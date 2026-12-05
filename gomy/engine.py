@@ -583,3 +583,62 @@ def plan(olat, olon, dlat, dlon, prefs, services=None):
 
     return {"options": options, "notices": notices, "weather": weather,
             "walk_limit_km": limit}
+
+
+# ---- Citizen reports on routes ----
+NOTICE_REPORTS = "Someone reported a problem on part of a route. Check the map."
+REPORT_NEAR_KM = 0.04
+REPORT_PAD_DEG = 0.0005
+MAX_ROUTE_REPORTS = 10
+
+
+def walk_paths(result):
+    """All walk-leg paths ([[lat, lon], ...]) of every option in a plan result."""
+    return [leg["path"] for o in result.get("options", []) for leg in o.get("legs", [])
+            if leg.get("mode") == "walk" and leg.get("path")]
+
+
+def attach_reports(result, reports):
+    """Set option["reports"] to the reports within 40 m of a walk leg (max 10)."""
+    found_any = False
+    for option in result.get("options", []):
+        legs = []
+        for leg in option.get("legs", []):
+            path = leg.get("path")
+            if leg.get("mode") != "walk" or not path:
+                continue
+            lats = [p[0] for p in path]
+            lons = [p[1] for p in path]
+            legs.append((path, min(lats) - REPORT_PAD_DEG, max(lats) + REPORT_PAD_DEG,
+                         min(lons) - REPORT_PAD_DEG, max(lons) + REPORT_PAD_DEG))
+        matched = []
+        for rep in reports:
+            for path, la0, la1, lo0, lo1 in legs:
+                if not (la0 <= rep["lat"] <= la1 and lo0 <= rep["lon"] <= lo1):
+                    continue
+                if any(haversine_km((rep["lat"], rep["lon"]), (p[0], p[1])) <= REPORT_NEAR_KM
+                       for p in path) or _near_segment(rep, path):
+                    matched.append(rep)
+                    break
+            if len(matched) >= MAX_ROUTE_REPORTS:
+                break
+        option["reports"] = matched
+        found_any = found_any or bool(matched)
+    if found_any:
+        result.setdefault("notices", []).append(NOTICE_REPORTS)
+    return result
+
+
+def _near_segment(rep, path):
+    """True if the report is within 40 m of any segment (local flat approximation)."""
+    kx = 111.32 * math.cos(math.radians(rep["lat"]))
+    ky = 110.57
+    px, py = rep["lon"] * kx, rep["lat"] * ky
+    for a, b in zip(path, path[1:]):
+        ax, ay, bx, by = a[1] * kx, a[0] * ky, b[1] * kx, b[0] * ky
+        dx, dy = bx - ax, by - ay
+        d2 = dx * dx + dy * dy
+        t = 0 if d2 == 0 else max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / d2))
+        if math.hypot(px - (ax + t * dx), py - (ay + t * dy)) <= REPORT_NEAR_KM:
+            return True
+    return False

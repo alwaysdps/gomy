@@ -9,6 +9,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import app  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _temp_store(tmp_path, monkeypatch):
+    """Every test gets its own database and uploads dir."""
+    import store
+
+    monkeypatch.setenv("GOMY_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("GOMY_UPLOADS", str(tmp_path / "uploads"))
+    store.init()
+    yield
+    store.close()
+
+
 @pytest.fixture
 def client():
     return TestClient(app)
