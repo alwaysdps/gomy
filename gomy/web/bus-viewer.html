@@ -98,6 +98,7 @@
 
     const markersLayer = L.layerGroup().addTo(map);
     const trailLayer = L.layerGroup().addTo(map);
+    const routeShapeLayer = L.layerGroup().addTo(map);
     const statusEl = document.getElementById('status');
     const countEl = document.getElementById('count');
     const updatedEl = document.getElementById('updated');
@@ -112,6 +113,7 @@
     let trailsById = new Map(); // id -> [[lat,lon], ...]
     let selectedId = null;
     let areaCache = new Map(); // key -> label
+    let routeShapeCache = new Map(); // route_id|trip_id -> shape
 
     function setStatus(msg, cls) {
       statusEl.textContent = msg;
@@ -199,10 +201,47 @@
         L.polyline(pts, {
           color: selected ? '#1D4ED8' : '#7FA7D8',
           weight: selected ? 4 : 2,
-          opacity: selected ? 0.55 : 0.22,
+          opacity: selected ? 0.55 : 0.18,
           dashArray: selected ? null : '4 8'
         }).addTo(trailLayer);
       }
+    }
+
+    async function loadRouteShapeForVehicle(v) {
+      const category = categoryEl.value;
+      const key = category + '|' + (v.route_id || '') + '|' + (v.trip_id || '');
+      const routeKey = category + '|' + (v.route_id || '') + '|';
+      if (routeShapeCache.has(key)) return routeShapeCache.get(key);
+      if (routeShapeCache.has(routeKey)) return routeShapeCache.get(routeKey);
+      try {
+        const params = new URLSearchParams({ category });
+        if (v.route_id) params.set('route_id', v.route_id);
+        if (v.trip_id) params.set('trip_id', v.trip_id);
+        const res = await fetch('/api/buses/route?' + params.toString());
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'route shape failed');
+        const shape = Array.isArray(data.shape) ? data.shape : [];
+        routeShapeCache.set(key, shape);
+        if (v.route_id) routeShapeCache.set(routeKey, shape);
+        return shape;
+      } catch (e) {
+        console.warn('Route shape load failed', e);
+        return [];
+      }
+    }
+
+    async function drawSelectedRouteShape(v) {
+      routeShapeLayer.clearLayers();
+      if (!v) return;
+      const shape = await loadRouteShapeForVehicle(v);
+      if (!shape || shape.length < 2) return;
+      // faint full route
+      L.polyline(shape, { color: '#8FB3DD', weight: 5, opacity: 0.35, lineCap: 'round' }).addTo(routeShapeLayer);
+      L.polyline(shape, { color: '#1D4ED8', weight: 2.5, opacity: 0.35, dashArray: '6 10', lineCap: 'round' }).addTo(routeShapeLayer);
+      // start/end markers small
+      const start = shape[0], end = shape[shape.length - 1];
+      L.circleMarker(start, { radius: 4, color:'#1D4ED8', weight:2, fillColor:'#fff', fillOpacity:1 }).addTo(routeShapeLayer).bindTooltip('Route start', {direction:'top'});
+      L.circleMarker(end, { radius: 4, color:'#13213C', weight:2, fillColor:'#13213C', fillOpacity:1 }).addTo(routeShapeLayer).bindTooltip('Route end', {direction:'top'});
     }
 
     function drawMarkers() {
@@ -237,6 +276,10 @@
       if (pan) {
         map.setView([v.lat, v.lon], Math.max(map.getZoom(), 15), { animate: true });
       }
+      // Draw actual route shape (faint) for selected bus.
+      drawSelectedRouteShape(v).then(() => {
+        // keep selected bus visible; fit to route if it was a fresh selection and route is big
+      });
       // Load area label on demand
       if (!v._areaLabel) {
         v._areaLabel = 'Loading area…';
@@ -320,7 +363,7 @@
 
     document.getElementById('refreshBtn').addEventListener('click', loadBuses);
     autoBtn.addEventListener('click', function(){ auto = !auto; resetAuto(); });
-    categoryEl.addEventListener('change', function(){ window._busFitDone = false; vehiclesById = new Map(); trailsById = new Map(); selectedId = null; busListEl.innerHTML=''; loadBuses(); });
+    categoryEl.addEventListener('change', function(){ window._busFitDone = false; vehiclesById = new Map(); trailsById = new Map(); selectedId = null; busListEl.innerHTML=''; routeShapeLayer.clearLayers(); loadBuses(); });
     searchEl.addEventListener('input', renderList);
 
     resetAuto();

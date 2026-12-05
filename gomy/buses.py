@@ -16,6 +16,7 @@ except Exception:  # pragma: no cover
 
 USER_AGENT = "Gomy/0.1 (hackathon demo)"
 BASE_URL = "https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana"
+STATIC_URL = "https://api.data.gov.my/gtfs-static/prasarana"
 TTL_S = 30
 MAX_CACHE = 16
 
@@ -107,6 +108,118 @@ def _parse_vehicle_positions(pb_bytes):
         },
         "vehicle_count": len(vehicles),
         "vehicles": vehicles,
+    }
+
+
+# ---- GTFS static shapes/routes (for route path on map) ----
+_static_cache = {}
+_static_lock = threading.Lock()
+_static_ttl = 3600
+
+
+def _fetch_static_zip(category):
+    url = f"{STATIC_URL}?category={category}"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read()
+
+
+def _parse_csv(text):
+    # minimal CSV parser (GTFS files are simple CSV)
+    import csv, io
+    return list(csv.DictReader(io.StringIO(text)))
+
+
+def _load_static(category):
+    import zipfile, io
+    now = _clock()
+    with _static_lock:
+        hit = _static_cache.get(category)
+        if hit and (now - hit["fetched_at"] < _static_ttl):
+            return hit
+    raw = _fetch_static_zip(category)
+    z = zipfile.ZipFile(io.BytesIO(raw))
+
+    def read(name):
+        with z.open(name) as f:
+            return f.read().decode('utf-8-sig')
+
+    routes = {}
+    if 'routes.txt' in z.namelist():
+        for r in _parse_csv(read('routes.txt')):
+            rid = (r.get('route_id') or '').strip()
+            if not rid: continue
+            routes[rid] = {
+                'route_id': rid,
+                'short_name': (r.get('route_short_name') or '').strip() or rid,
+                'long_name': (r.get('route_long_name') or '').strip(),
+                'color': (r.get('route_color') or '').strip(),
+                'text_color': (r.get('route_text_color') or '').strip(),
+            }
+
+    # trip -> shape, and also route -> most common shape
+    trip_to_shape = {}
+    route_shape_counts = {}
+    if 'trips.txt' in z.namelist():
+        for t in _parse_csv(read('trips.txt')):
+            rid = (t.get('route_id') or '').strip()
+            sid = (t.get('shape_id') or '').strip()
+            tid = (t.get('trip_id') or '').strip()
+            if tid and sid:
+                trip_to_shape[tid] = sid
+            if rid and sid:
+                route_shape_counts.setdefault(rid, {})
+                route_shape_counts[rid][sid] = route_shape_counts[rid].get(sid, 0) + 1
+
+    route_to_shape = {}
+    for rid, counts in route_shape_counts.items():
+        route_to_shape[rid] = max(counts.items(), key=lambda kv: kv[1])[0]
+
+    shapes = {}
+    if 'shapes.txt' in z.namelist():
+        for row in _parse_csv(read('shapes.txt')):
+            sid = (row.get('shape_id') or '').strip()
+            if not sid: continue
+            try:
+                lat = float(row['shape_pt_lat']); lon = float(row['shape_pt_lon']); seq = int(float(row.get('shape_pt_sequence') or 0))
+            except Exception:
+                continue
+            shapes.setdefault(sid, []).append((seq, lat, lon))
+        for sid in list(shapes.keys()):
+            pts = sorted(shapes[sid], key=lambda x: x[0])
+            shapes[sid] = [[p[1], p[2]] for p in pts]
+
+    out = {
+        'fetched_at': now,
+        'routes': routes,
+        'trip_to_shape': trip_to_shape,
+        'route_to_shape': route_to_shape,
+        'shapes': shapes,
+    }
+    with _static_lock:
+        _static_cache[category] = out
+    return out
+
+
+def get_route_shape(category, route_id=None, trip_id=None):
+    if category not in CATEGORIES:
+        raise KeyError(category)
+    static = _load_static(category)
+    shape_id = None
+    if trip_id:
+        shape_id = static['trip_to_shape'].get(trip_id)
+    if not shape_id and route_id:
+        shape_id = static['route_to_shape'].get(route_id)
+    shape = static['shapes'].get(shape_id) if shape_id else None
+    route = static['routes'].get(route_id or '', None)
+    return {
+        'category': category,
+        'route_id': route_id,
+        'trip_id': trip_id,
+        'shape_id': shape_id,
+        'route': route,
+        'shape': shape or [],
+        'point_count': len(shape) if shape else 0,
     }
 
 

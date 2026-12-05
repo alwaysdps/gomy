@@ -263,7 +263,24 @@ def bus_positions(
     except buses.BusFeedError as e:
         raise HTTPException(503, str(e))
     except Exception as e:
-        raise HTTPException(502, f"Bus feed unavailable: {type(e).__name__}")
+        raise HTTPException(502, f"Bus feed unavailable: {type(e).__name__}: {e}")
+
+
+@app.get("/api/buses/route")
+def bus_route(
+    category: str = Query("rapid-bus-kl"),
+    route_id: str | None = Query(None),
+    trip_id: str | None = Query(None),
+):
+    """Route shape (from GTFS static) for a bus route/trip."""
+    if not route_id and not trip_id:
+        raise HTTPException(400, "Provide route_id or trip_id")
+    try:
+        return buses.get_route_shape(category, route_id=route_id, trip_id=trip_id)
+    except KeyError:
+        raise HTTPException(400, f"Unknown category. Use one of: {', '.join(buses.CATEGORIES.keys())}")
+    except Exception as e:
+        raise HTTPException(502, f"Route shape unavailable: {type(e).__name__}: {e}")
 
 
 # Later tasks add /api routes ABOVE this line. The static mount must stay the
