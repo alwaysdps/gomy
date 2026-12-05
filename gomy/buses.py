@@ -223,6 +223,127 @@ def get_route_shape(category, route_id=None, trip_id=None):
     }
 
 
+def _haversine_m(lat1, lon1, lat2, lon2):
+    import math
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dphi = p2 - p1
+    dl = math.radians(lon2 - lon1)
+    h = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * 6371008.8 * math.asin(math.sqrt(h))
+
+
+def _path_distance_m(points):
+    d = 0.0
+    for i in range(len(points) - 1):
+        a, b = points[i], points[i + 1]
+        d += _haversine_m(a[0], a[1], b[0], b[1])
+    return d
+
+
+def _nearest_point_index(points, lat, lon):
+    best_i, best_d = None, None
+    for i, p in enumerate(points):
+        d = _haversine_m(lat, lon, p[0], p[1])
+        if best_d is None or d < best_d:
+            best_i, best_d = i, d
+    return best_i, best_d
+
+
+def _live_route_speed_kmh(category, route_id):
+    # average speed from live vehicles on this route (m/s -> km/h)
+    try:
+        feed = get_vehicle_positions(category)
+    except Exception:
+        return None
+    speeds = []
+    for v in feed.get('vehicles', []):
+        if route_id and v.get('route_id') != route_id:
+            continue
+        sp = v.get('speed')
+        if isinstance(sp, (int, float)) and sp > 1.0:  # >1 m/s to ignore stopped
+            speeds.append(sp * 3.6)
+    if not speeds:
+        return None
+    speeds.sort()
+    return speeds[len(speeds)//2]  # median
+
+
+def estimate_bus_trip(category, olat, olon, dlat, dlon, max_walk_m=900):
+    """Estimate bus travel time using GTFS static route shapes + live bus speeds."""
+    if category not in CATEGORIES:
+        raise KeyError(category)
+    static = _load_static(category)
+    shapes = static.get('shapes', {})
+    route_to_shape = static.get('route_to_shape', {})
+    routes = static.get('routes', {})
+
+    candidates = []
+    for route_id, shape_id in route_to_shape.items():
+        shape = shapes.get(shape_id) or []
+        if len(shape) < 2:
+            continue
+        oi, od = _nearest_point_index(shape, olat, olon)
+        di, dd = _nearest_point_index(shape, dlat, dlon)
+        if oi is None or di is None:
+            continue
+        if od > max_walk_m or dd > max_walk_m:
+            continue
+        if di == oi:
+            continue
+        # route distance along shape (handle both directions)
+        if di > oi:
+            seg = shape[oi:di+1]
+        else:
+            seg = list(reversed(shape[di:oi+1]))
+        ride_m = _path_distance_m(seg)
+        if ride_m < 200:
+            continue
+        walk_m = od + dd
+        candidates.append({
+            'route_id': route_id,
+            'shape_id': shape_id,
+            'route': routes.get(route_id),
+            'walk_to_stop_m': round(od),
+            'walk_from_stop_m': round(dd),
+            'walk_total_m': round(walk_m),
+            'ride_m': round(ride_m),
+            'board_index': oi,
+            'alight_index': di,
+        })
+
+    # sort by total walk then ride distance
+    candidates.sort(key=lambda c: (c['walk_total_m'], c['ride_m']))
+    candidates = candidates[:8]
+
+    results = []
+    for c in candidates:
+        live_kmh = _live_route_speed_kmh(category, c['route_id'])
+        # fallback speed: urban bus typical 18 km/h; if we have live but very low use min 12
+        speed_kmh = live_kmh if live_kmh and live_kmh >= 8 else 18.0
+        ride_min = (c['ride_m'] / 1000.0) / speed_kmh * 60.0
+        walk_min = (c['walk_total_m'] / 1000.0) / 4.8 * 60.0  # 4.8 km/h walk
+        wait_min = 7.0  # simple average wait estimate
+        total_min = walk_min + wait_min + ride_min
+        results.append({
+            **c,
+            'speed_source': 'live_gtfs_rt' if live_kmh and live_kmh >= 8 else 'fallback_average',
+            'bus_speed_kmh': round(speed_kmh, 1),
+            'walk_min': round(walk_min, 1),
+            'wait_min': round(wait_min, 1),
+            'ride_min': round(ride_min, 1),
+            'total_min': round(total_min, 1),
+        })
+
+    results.sort(key=lambda r: r['total_min'])
+    return {
+        'category': category,
+        'origin': {'lat': olat, 'lon': olon},
+        'destination': {'lat': dlat, 'lon': dlon},
+        'estimates': results[:5],
+        'note': 'Estimate uses GTFS static route shape distance + live Rapid Bus speeds when available (fallback 18 km/h). Wait time is a simple average (7 min). Not a live arrival prediction.',
+    }
+
+
 def get_vehicle_positions(category, force=False):
     if category not in CATEGORIES:
         raise KeyError(category)

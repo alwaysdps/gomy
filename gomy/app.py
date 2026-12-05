@@ -283,6 +283,24 @@ def bus_route(
         raise HTTPException(502, f"Route shape unavailable: {type(e).__name__}: {e}")
 
 
+@app.get("/api/buses/estimate")
+def bus_estimate(
+    olat: float = Query(..., ge=-90, le=90),
+    olon: float = Query(..., ge=-180, le=180),
+    dlat: float = Query(..., ge=-90, le=90),
+    dlon: float = Query(..., ge=-180, le=180),
+    category: str = Query("rapid-bus-kl"),
+    max_walk_m: int = Query(1200, ge=100, le=5000),
+):
+    """Estimate bus travel time for an origin/destination using GTFS static + live bus speeds."""
+    try:
+        return buses.estimate_bus_trip(category, olat, olon, dlat, dlon, max_walk_m=max_walk_m)
+    except KeyError:
+        raise HTTPException(400, f"Unknown category. Use one of: {', '.join(buses.CATEGORIES.keys())}")
+    except Exception as e:
+        raise HTTPException(502, f"Bus estimate unavailable: {type(e).__name__}: {e}")
+
+
 # Later tasks add /api routes ABOVE this line. The static mount must stay the
 # LAST thing registered, otherwise it would shadow the API routes.
 _dist = Path(__file__).parent / "web" / "dist"
