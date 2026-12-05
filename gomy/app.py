@@ -2,13 +2,27 @@ from pathlib import Path
 
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+import os
+import secrets
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 import engine
 import services
+import store
 
-app = FastAPI(title="Gomy")
+
+@asynccontextmanager
+async def lifespan(app):
+    store.init()
+    yield
+
+
+app = FastAPI(title="Gomy", lifespan=lifespan)
 
 
 @app.get("/api/health")
@@ -35,7 +49,18 @@ def plan(
     prefs = {"priority": priority, "walk": walk, "keep_dry": keep_dry,
              "mobility": mobility, "train": train, "ehail": ehail,
              "simulate_rain": simulate_rain}
-    return engine.plan(olat, olon, dlat, dlon, prefs)
+    result = engine.plan(olat, olon, dlat, dlon, prefs)
+    paths = engine.walk_paths(result)
+    if paths:
+        pad = engine.REPORT_PAD_DEG
+        pts = [p for path in paths for p in path]
+        reports = store.list_reports(
+            min(p[1] for p in pts) - pad, min(p[0] for p in pts) - pad,
+            max(p[1] for p in pts) + pad, max(p[0] for p in pts) + pad, limit=500)
+        engine.attach_reports(result, reports)
+    else:
+        engine.attach_reports(result, [])
+    return result
 
 
 @app.get("/api/search")
@@ -47,6 +72,118 @@ def search(q: str = Query(...)):
         return services.search_places(q)
     except services.SearchUnavailable:
         raise HTTPException(502, "Search did not answer. Pick the place on the map.")
+
+
+KV_LAT = dict(ge=2.5, le=3.6)
+KV_LON = dict(ge=101.2, le=102.0)
+
+
+def _device(value):
+    d = store.valid_uuid(value)
+    if d is None:
+        raise HTTPException(422, "device_id must be a valid UUID.")
+    return d
+
+
+@app.post("/api/reports", status_code=201)
+def create_report(
+    request: Request,
+    type: str = Form(...),
+    lat: float = Form(..., **KV_LAT),
+    lon: float = Form(..., **KV_LON),
+    device_id: str = Form(...),
+    note: str = Form(""),
+    photo: UploadFile | None = File(None),
+):
+    if type not in store.REPORT_TYPES:
+        raise HTTPException(422, "type must be one of: " + ", ".join(store.REPORT_TYPES) + ".")
+    note = note.strip()
+    if len(note) > 200:
+        raise HTTPException(422, "Note must be 200 characters or fewer.")
+    device_id = _device(device_id)
+    data = None
+    if photo is not None and photo.filename:
+        data = photo.file.read(store.MAX_PHOTO_BYTES + 1)
+    ip = request.client.host if request.client else "unknown"
+    try:
+        return store.create_report(type, lat, lon, note, device_id, ip, data)
+    except store.PhotoTooLarge:
+        raise HTTPException(413, "Photo must be 5 MB or smaller.")
+    except store.BadPhoto:
+        raise HTTPException(422, "Photo must be an image.")
+    except store.RateLimited:
+        raise HTTPException(429, "Too many reports. Try again later.")
+
+
+@app.get("/api/reports")
+def list_reports(bbox: str = Query(...)):
+    try:
+        min_lon, min_lat, max_lon, max_lat = (float(x) for x in bbox.split(","))
+    except ValueError:
+        raise HTTPException(422, "bbox must be minLon,minLat,maxLon,maxLat.")
+    if min_lon > max_lon or min_lat > max_lat:
+        raise HTTPException(422, "bbox must be minLon,minLat,maxLon,maxLat.")
+    return store.list_reports(min_lon, min_lat, max_lon, max_lat)
+
+
+@app.get("/api/reports/{report_id}/photo")
+def report_photo(report_id: str):
+    path = store.photo_file(report_id)
+    if path is None:
+        raise HTTPException(404, "Photo not found.")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+class VoteBody(BaseModel):
+    device_id: str
+    still_there: bool
+
+
+@app.post("/api/reports/{report_id}/votes")
+def vote_report(report_id: str, body: VoteBody):
+    rep = store.vote(report_id, _device(body.device_id), body.still_there)
+    if rep is None:
+        raise HTTPException(404, "Report not found.")
+    return rep
+
+
+@app.post("/api/reports/{report_id}/hide")
+def hide_report(report_id: str, x_admin_token: str | None = Header(None)):
+    expected = os.environ.get("GOMY_ADMIN_TOKEN")
+    if not expected:
+        raise HTTPException(404, "Not found.")
+    if x_admin_token is None or not secrets.compare_digest(x_admin_token, expected):
+        raise HTTPException(403, "Forbidden.")
+    rep = store.hide(report_id)
+    if rep is None:
+        raise HTTPException(404, "Report not found.")
+    return rep
+
+
+class TripBody(BaseModel):
+    olat: float = Field(..., **KV_LAT)
+    olon: float = Field(..., **KV_LON)
+    dlat: float = Field(..., **KV_LAT)
+    dlon: float = Field(..., **KV_LON)
+    origin_label: str = Field("", max_length=120)
+    destination_label: str = Field("", max_length=120)
+    preferences: dict = Field(default_factory=dict)
+    option_name: str = Field("", max_length=120)
+
+
+@app.post("/api/trips", status_code=201)
+def create_trip(body: TripBody):
+    tid = store.create_trip(body.olat, body.olon, body.dlat, body.dlon, body.origin_label,
+                            body.destination_label, body.preferences, body.option_name)
+    return {"id": tid}
+
+
+@app.get("/api/trips/{trip_id}")
+def get_trip(trip_id: str):
+    trip = store.get_trip(trip_id)
+    if trip is None:
+        raise HTTPException(404, "Trip not found or expired.")
+    return trip
 
 
 # Later tasks add /api routes ABOVE this line. The static mount must stay the
