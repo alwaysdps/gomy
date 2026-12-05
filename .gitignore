@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+gomy/gomy.db
+gomy/uploads/
+data-staging/
+.pytest_cache/
+.superpowers/
