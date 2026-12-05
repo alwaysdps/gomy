@@ -1,0 +1,353 @@
+import json
+import threading
+from pathlib import Path
+
+import pytest
+
+import services
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def load(name):
+    return json.loads((FIX / name).read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_caches():
+    services.clear_caches()
+    yield
+    services.clear_caches()
+
+
+# ---- LRU cache ----
+
+def test_lru_evicts_oldest():
+    c = services.LRUCache(2)
+    c.set("a", 1)
+    c.set("b", 2)
+    c.set("c", 3)
+    assert c.get("a") is None
+    assert c.get("b") == 2 and c.get("c") == 3
+
+
+def test_lru_get_refreshes_recency():
+    c = services.LRUCache(2)
+    c.set("a", 1)
+    c.set("b", 2)
+    c.get("a")
+    c.set("c", 3)
+    assert c.get("b") is None
+    assert c.get("a") == 1
+
+
+# ---- route ----
+
+A = (3.1342, 101.6869)
+B = (3.1466, 101.7108)
+
+
+def test_route_parses_and_flips_coords(monkeypatch):
+    urls = []
+
+    def fake(url, timeout=12):
+        urls.append(url)
+        return load("walk.json")
+
+    monkeypatch.setattr(services, "http_get_json", fake)
+    r = services.route("foot", A, B)
+    assert r["routed"] is True
+    assert r["km"] == pytest.approx(3.784)
+    assert r["min"] == pytest.approx(3031.7 / 60)
+    assert r["path"][0] == [3.133888, 101.687082]
+    assert urls[0] == (
+        "https://routing.openstreetmap.de/routed-foot/route/v1/driving/"
+        "101.6869,3.1342;101.7108,3.1466?overview=full&geometries=geojson"
+    )
+
+
+def test_route_car_url(monkeypatch):
+    urls = []
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: urls.append(u) or load("car.json"))
+    r = services.route("car", A, B)
+    assert "routed-car" in urls[0]
+    assert r["km"] == pytest.approx(4.9381)
+
+
+def test_route_cached(monkeypatch):
+    calls = []
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: calls.append(u) or load("walk.json"))
+    services.route("foot", A, B)
+    services.route("foot", (3.134200001, 101.6869), B)  # same at 5 dp
+    assert len(calls) == 1
+    services.route("car", A, B)
+    assert len(calls) == 2
+
+
+def test_route_none_on_exception(monkeypatch):
+    def boom(url, timeout=12):
+        raise TimeoutError("slow")
+
+    monkeypatch.setattr(services, "http_get_json", boom)
+    assert services.route("foot", A, B) is None
+
+
+def test_route_none_on_bad_code_and_not_cached(monkeypatch):
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: {"code": "NoRoute"})
+    assert services.route("foot", A, B) is None
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: load("walk.json"))
+    assert services.route("foot", A, B) is not None
+
+
+def test_route_none_on_malformed(monkeypatch):
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: {"code": "Ok", "routes": []})
+    assert services.route("foot", A, B) is None
+
+
+# ---- rain ----
+
+def wx(precip=0.0, code=0):
+    return {"current": {"precipitation": precip, "weather_code": code}}
+
+
+@pytest.mark.parametrize("precip,code,expected", [
+    (0.03, 0, True),
+    (0.0, 0, False),
+    (0.0, 51, True),
+    (0.0, 67, True),
+    (0.0, 68, False),
+    (0.0, 80, True),
+    (0.0, 82, True),
+    (0.0, 83, False),
+    (0.0, 95, True),
+    (0.0, 99, True),
+    (0.0, 3, False),
+])
+def test_rain_logic(monkeypatch, precip, code, expected):
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: wx(precip, code))
+    assert services.rain_now(3.14, 101.69) is expected
+
+
+def test_rain_fixture_and_url(monkeypatch):
+    urls = []
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: urls.append(u) or load("weather.json"))
+    assert services.rain_now(3.14, 101.69) is True
+    assert "current=precipitation,rain,showers,weather_code" in urls[0]
+    assert "latitude=3.14" in urls[0] and "longitude=101.69" in urls[0]
+
+
+def test_rain_failure_none(monkeypatch):
+    def boom(url, timeout=12):
+        raise OSError("down")
+
+    monkeypatch.setattr(services, "http_get_json", boom)
+    assert services.rain_now(3.14, 101.69) is None
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: {"nope": 1})
+    assert services.rain_now(3.14, 101.69) is None
+
+
+def test_rain_cache_and_ttl(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(services, "_clock", lambda: now[0])
+    calls = []
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: calls.append(u) or wx(0, 0))
+    services.rain_now(3.141, 101.691)
+    services.rain_now(3.144, 101.694)  # same 2 dp cell
+    assert len(calls) == 1
+    now[0] += 601
+    services.rain_now(3.141, 101.691)
+    assert len(calls) == 2
+
+
+# ---- search ----
+
+def test_search_mapping(monkeypatch):
+    urls = []
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: urls.append(u) or load("nom_klcc.json"))
+    res = services.search_places("KLCC")
+    assert res[0] == {
+        "name": "Suria KLCC",
+        "detail": "Lorong Kuda, Kuala Lumpur City Centre, Kampung Cendana",
+        "lat": 3.1573751,
+        "lon": 101.7123797,
+    }
+    assert isinstance(res[1]["lat"], float)
+    assert len(urls) == 1
+    u = urls[0]
+    assert "format=jsonv2" in u and "limit=6" in u and "countrycodes=my" in u
+    assert "viewbox=101.2,3.6,102.0,2.5" in u and "bounded=1" in u
+
+
+def test_search_name_fallback_to_display(monkeypatch):
+    item = {"lat": "3.1", "lon": "101.7", "name": "", "display_name": "Foo Place, Bar Road, KL, Malaysia"}
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: [item])
+    r = services.search_places("foo")[0]
+    assert r["name"] == "Foo Place"
+    assert r["detail"] == "Bar Road, KL, Malaysia"
+
+
+def test_search_retry_unbounded_and_filters(monkeypatch):
+    urls = []
+    inside = {"lat": "3.0557", "lon": "101.7009", "name": "Asia Pacific University",
+              "display_name": "Asia Pacific University, Jalan Teknologi 6, Sungai Besi"}
+    outside = {"lat": "5.4", "lon": "100.3", "name": "Penang Thing", "display_name": "Penang Thing, Penang"}
+
+    def fake(u, timeout=12):
+        urls.append(u)
+        return [] if "bounded=1" in u else [outside, inside]
+
+    monkeypatch.setattr(services, "http_get_json", fake)
+    res = services.search_places("Asia Pacific University")
+    assert len(urls) == 2 and "bounded=0" in urls[1] and "viewbox=101.2,3.6,102.0,2.5" in urls[1]
+    assert [r["name"] for r in res] == ["Asia Pacific University"]
+
+
+def test_search_cached_by_lowercase(monkeypatch):
+    calls = []
+    monkeypatch.setattr(services, "http_get_json", lambda u, timeout=12: calls.append(u) or load("nom_klcc.json"))
+    services.search_places("KLCC")
+    services.search_places("klcc")
+    assert len(calls) == 1
+
+
+def test_search_failure_raises(monkeypatch):
+    def boom(url, timeout=12):
+        raise OSError("down")
+
+    monkeypatch.setattr(services, "http_get_json", boom)
+    with pytest.raises(services.SearchUnavailable):
+        services.search_places("KLCC")
+
+
+# ---- covered walkways ----
+
+@pytest.fixture
+def covered():
+    # a covered line along lat 3.1, lon 101.7000 -> 101.7010 (about 111 m)
+    services.set_covered_points([[3.1, 101.7 + i * 0.0001] for i in range(11)])
+    yield
+    services.set_covered_points(None)
+
+
+def test_covered_near(covered):
+    assert services.covered_near(3.1, 101.7005) is True
+    assert services.covered_near(3.10010, 101.7005) is True   # ~11 m
+    assert services.covered_near(3.1005, 101.7005) is False   # ~55 m
+
+
+def test_measure_cover_partial(covered):
+    path = [[3.1, 101.7], [3.1, 101.7010], [3.1, 101.7030]]
+    km, paths = services.measure_cover(path)
+    assert 0.09 < km < 0.15          # ~111 m covered plus the cover radius, tail is not
+    assert len(paths) == 1
+    assert paths[0][0] == [3.1, 101.7]
+    assert paths[0][-1][1] < 101.7015
+
+
+def test_measure_cover_none(covered):
+    km, paths = services.measure_cover([[3.2, 101.7], [3.2, 101.71]])
+    assert km == 0.0 and paths == []
+
+
+def test_measure_cover_two_runs(covered):
+    # leaves the cover to the north then comes back: two covered runs
+    path = [[3.1, 101.7000], [3.1, 101.7003], [3.1010, 101.7003], [3.1, 101.7003], [3.1, 101.7008]]
+    km, paths = services.measure_cover(path)
+    assert len(paths) == 2
+
+
+def test_measure_cover_short_inputs(covered):
+    assert services.measure_cover([]) == (0.0, [])
+    assert services.measure_cover([[3.1, 101.7]]) == (0.0, [])
+
+
+def test_covered_lazy_load_from_file(monkeypatch, tmp_path):
+    f = tmp_path / "covered.json"
+    f.write_text("[[3.1, 101.7]]")
+    services.set_covered_points(None)
+    monkeypatch.setattr(services, "COVERED_PATH", f)
+    assert services.covered_near(3.1, 101.7) is True
+    services.set_covered_points(None)
+
+
+# ---- http_get_json + rate limit ----
+
+class FakeResp:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_http_get_json_sets_user_agent(monkeypatch):
+    seen = {}
+
+    def fake_urlopen(req, timeout=None):
+        seen["ua"] = req.get_header("User-agent")
+        seen["timeout"] = timeout
+        return FakeResp(b'{"ok": 1}')
+
+    monkeypatch.setattr(services.urllib.request, "urlopen", fake_urlopen)
+    assert services.http_get_json("https://api.open-meteo.com/x") == {"ok": 1}
+    assert seen["ua"] == "Gomy/0.1 (hackathon demo)"
+    assert seen["timeout"] == 12
+
+
+def test_rate_limit_spaces_same_host(monkeypatch):
+    now = [100.0]
+    slept = []
+
+    def fake_sleep(s):
+        slept.append(s)
+        now[0] += s
+
+    monkeypatch.setattr(services, "_clock", lambda: now[0])
+    monkeypatch.setattr(services, "_sleep", fake_sleep)
+    services._last_request.clear()
+    services._throttle("routing.openstreetmap.de")
+    assert slept == []
+    now[0] += 0.4
+    services._throttle("routing.openstreetmap.de")
+    assert slept == [pytest.approx(0.6)]
+    # zero-interval host never sleeps
+    services._throttle("api.open-meteo.com")
+    services._throttle("api.open-meteo.com")
+    assert len(slept) == 1
+
+
+def test_rate_limit_is_per_host(monkeypatch):
+    release = threading.Event()
+    entered = threading.Event()
+    monkeypatch.setattr(services, "_clock", lambda: 0.0)
+
+    def slow_sleep(s):
+        if threading.current_thread().name == "slow":
+            entered.set()
+            release.wait(5)
+
+    monkeypatch.setattr(services, "_sleep", slow_sleep)
+    services._last_request.clear()
+    services._throttle("nominatim.openstreetmap.org")  # first call, no wait
+
+    t = threading.Thread(target=services._throttle, args=("nominatim.openstreetmap.org",), name="slow")
+    t.start()
+    assert entered.wait(2)  # blocked inside the nominatim wait
+    done = []
+
+    def other():
+        services._throttle("routing.openstreetmap.de")
+        done.append(1)
+
+    t2 = threading.Thread(target=other, name="other")
+    t2.start()
+    t2.join(2)
+    assert done == [1]  # other host not blocked
+    release.set()
+    t.join(2)
