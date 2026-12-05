@@ -78,8 +78,27 @@ KV_LAT = dict(ge=2.5, le=3.6)
 KV_LON = dict(ge=101.2, le=102.0)
 
 
-def _ip(request):
-    return request.client.host if request.client else "unknown"
+def _proxy_hops():
+    try:
+        return max(0, int(os.environ.get("GOMY_PROXY_HOPS", "0")))
+    except ValueError:
+        return 0
+
+
+def client_ip(request):
+    """Client IP for rate limiting. With GOMY_PROXY_HOPS=N, trust only the Nth
+    X-Forwarded-For entry from the right (appended by our nearest trusted proxy)."""
+    peer = request.client.host if request.client else "unknown"
+    hops = _proxy_hops()
+    if hops < 1:
+        return peer
+    header = request.headers.get("x-forwarded-for")
+    if not header:
+        return peer
+    entries = [e.strip() for e in header.split(",") if e.strip()]
+    if len(entries) < hops:
+        return peer
+    return entries[-hops]
 
 
 def _device(value):
@@ -108,7 +127,7 @@ def create_report(
     data = None
     if photo is not None and photo.filename:
         data = photo.file.read(store.MAX_PHOTO_BYTES + 1)
-    ip = _ip(request)
+    ip = client_ip(request)
     try:
         return store.create_report(type, lat, lon, note, device_id, ip, data)
     except store.PhotoTooLarge:
@@ -147,7 +166,7 @@ class VoteBody(BaseModel):
 @app.post("/api/reports/{report_id}/votes")
 def vote_report(request: Request, report_id: str, body: VoteBody):
     try:
-        rep = store.vote(report_id, _device(body.device_id), body.still_there, _ip(request))
+        rep = store.vote(report_id, _device(body.device_id), body.still_there, client_ip(request))
     except store.VoteLimited:
         raise HTTPException(429, "Too many votes. Try again later.")
     if rep is None:
@@ -194,7 +213,7 @@ def create_trip(request: Request, body: TripBody):
     try:
         tid = store.create_trip(body.olat, body.olon, body.dlat, body.dlon, body.origin_label,
                                 body.destination_label, body.preferences.model_dump(),
-                                body.option_name, _ip(request))
+                                body.option_name, client_ip(request))
     except store.TripLimited:
         raise HTTPException(429, "Too many shared trips. Try again later.")
     return {"id": tid}

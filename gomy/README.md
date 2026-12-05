@@ -8,6 +8,7 @@ Gomy is a hackathon trip planner for the Klang Valley. It plans door-to-door tri
 cd gomy
 python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements.txt
+uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
 ## Tests
@@ -37,12 +38,12 @@ On networks where registry.npmjs.org is blocked, `gomy/web/.npmrc` points npm at
 
 ```
 cd gomy
-.venv/Scripts/python -m uvicorn app:app --host 0.0.0.0 --port 8000 --proxy-headers
+.venv/Scripts/python -m uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
 ### B. Laptop with a public HTTPS link (best for phones)
 
-Keep uvicorn running (command above), then in another terminal:
+Start uvicorn with `GOMY_PROXY_HOPS=1` (command above), then in another terminal:
 
 ```
 cloudflared tunnel --url http://localhost:8000
@@ -55,13 +56,14 @@ HTTPS makes "My location" work on phones. Anyone with the link can reach the app
 `render.yaml` defines the service (rootDir `gomy`, Python). Or create it by hand:
 
 - Build: `pip install -r requirements.txt`
-- Start: `uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'`
+- Start: `uvicorn app:app --host 0.0.0.0 --port $PORT`
+- Env: `GOMY_PROXY_HOPS=1`
 
 It sleeps after 15 minutes idle and waking takes up to a minute. Not tested on Render yet. The free tier has an ephemeral disk, so the database and photos are lost on restart and redeploy.
 
-### Proxy headers
+### Client IP behind a proxy
 
-Behind a proxy every client arrives from the proxy's IP, so the per-IP limits on reports, votes and shared trips would collapse into one global bucket. `--proxy-headers` makes uvicorn read the real client IP from `X-Forwarded-For`. The default only trusts 127.0.0.1, which is where cloudflared connects from. On Render, `--forwarded-allow-ips='*'` is needed and is safe because only Render's proxy can reach the service. Do not use `'*'` where clients can reach uvicorn directly, since they could spoof their IP. Reports accept photos up to 5 MB, so the proxy should also cap request body size.
+Behind a proxy every client arrives from the proxy's IP, so the per-IP limits on reports, votes and shared trips would become one global bucket. Set `GOMY_PROXY_HOPS` to the number of trusted proxies in front of the app (default 0, which uses the connecting IP). Gomy then takes that entry counted from the right of `X-Forwarded-For`, because the client can forge entries on the left but cannot change the one our nearest proxy appends. Use 1 for a cloudflared quick tunnel and 1 for Render. If Render turns out to put more than one proxy in front, all users share one bucket; raise the value. Reports accept photos up to 5 MB, so the proxy should also cap request body size.
 
 ## Environment variables
 
@@ -69,6 +71,7 @@ Behind a proxy every client arrives from the proxy's IP, so the per-IP limits on
 |---|---|---|
 | `GOMY_DB` | SQLite file path | `gomy.db` |
 | `GOMY_UPLOADS` | Photo directory | `uploads` |
+| `GOMY_PROXY_HOPS` | Trusted proxies in front of the app (see above) | `0` |
 | `GOMY_ADMIN_TOKEN` | Enables hiding reports. Unset means the hide route returns 404. | unset |
 
 Hide a report:
