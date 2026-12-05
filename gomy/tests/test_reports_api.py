@@ -93,13 +93,52 @@ def test_vote_endpoint(client):
     assert client.post(f"/api/reports/{rid}/votes", json={"device_id": "bad", "still_there": True}).status_code == 422
 
 
-def test_auto_resolve_via_api(client):
+def test_same_ip_gone_votes_do_not_resolve(client):
     rid = _post(client).json()["id"]
     for _ in range(3):
         j = client.post(f"/api/reports/{rid}/votes",
                         json={"device_id": str(uuid.uuid4()), "still_there": False}).json()
-    assert j["status"] == "resolved"
-    assert client.get("/api/reports", params={"bbox": BBOX}).json() == []
+    assert j["status"] == "active" and j["gone_count"] == 3
+
+
+def test_vote_on_resolved_or_hidden_is_404(client, monkeypatch):
+    import store
+    a = _post(client).json()["id"]
+    b = _post(client).json()["id"]
+    with store._lock, store._conn:
+        store._conn.execute("UPDATE reports SET status='resolved' WHERE id=?", (a,))
+        store._conn.execute("UPDATE reports SET status='hidden' WHERE id=?", (b,))
+    for rid in (a, b):
+        r = client.post(f"/api/reports/{rid}/votes", json={"device_id": str(uuid.uuid4()), "still_there": True})
+        assert r.status_code == 404 and "type" not in r.json()
+
+
+def test_vote_ip_limit(client):
+    rid = _post(client).json()["id"]
+    for _ in range(60):
+        assert client.post(f"/api/reports/{rid}/votes",
+                           json={"device_id": str(uuid.uuid4()), "still_there": True}).status_code == 200
+    r = client.post(f"/api/reports/{rid}/votes", json={"device_id": str(uuid.uuid4()), "still_there": True})
+    assert r.status_code == 429 and r.json() == {"detail": "Too many votes. Try again later."}
+
+
+def test_bomb_via_api_422_and_limited_client_not_decoded(client, monkeypatch):
+    import store
+    buf = io.BytesIO()
+    Image.new("1", (12000, 12000)).save(buf, "PNG")
+    r = _post(client, files={"photo": ("a.png", buf.getvalue(), "image/png")})
+    assert r.status_code == 422
+    for _ in range(5):
+        _post(client)
+    calls = []
+    monkeypatch.setattr(store, "process_photo", lambda d: calls.append(1))
+    r = _post(client, files={"photo": ("a.jpg", _jpeg_exif(), "image/jpeg")})
+    assert r.status_code == 429 and calls == []
+
+
+def test_photo_nosniff(client):
+    j = _post(client, files={"photo": ("a.jpg", _jpeg_exif(), "image/jpeg")}).json()
+    assert client.get(j["photo_url"]).headers["x-content-type-options"] == "nosniff"
 
 
 def test_hide_auth(client, monkeypatch):
@@ -109,6 +148,7 @@ def test_hide_auth(client, monkeypatch):
     assert client.post(url, headers={"X-Admin-Token": "s"}).status_code == 404
     monkeypatch.setenv("GOMY_ADMIN_TOKEN", "s3cret")
     assert client.post(url).status_code == 403
+    assert client.post(url, headers={"X-Admin-Token": "café".encode("utf8")}).status_code == 403
     assert client.post(url, headers={"X-Admin-Token": "nope"}).status_code == 403
     r = client.post(url, headers={"X-Admin-Token": "s3cret"})
     assert r.status_code == 200 and r.json()["status"] == "hidden"
@@ -127,11 +167,25 @@ def test_trips(client):
     tid = r.json()["id"]
     assert len(tid) == 12
     got = client.get(f"/api/trips/{tid}").json()
-    assert got["origin_label"] == "A" and got["preferences"] == {"walk": "some"}
+    assert got["origin_label"] == "A" and got["preferences"]["walk"] == "some"
     assert got["expires_at"].endswith("Z")
     assert client.get("/api/trips/missing").status_code == 404
     assert client.post("/api/trips", json={**TRIP, "olat": 50}).status_code == 422
     assert client.post("/api/trips", json={**TRIP, "origin_label": "x" * 121}).status_code == 422
+
+
+def test_trip_preferences_strict_and_ip_limit(client):
+    bad = {**TRIP, "preferences": {"walk": "some", "evil": "x" * 1000}}
+    assert client.post("/api/trips", json=bad).status_code == 422
+    assert client.post("/api/trips", json={**TRIP, "preferences": {"priority": "x"}}).status_code == 422
+    full = {"priority": "budget", "walk": "lots", "keep_dry": False, "mobility": True,
+            "train": False, "ehail": False}
+    tid = client.post("/api/trips", json={**TRIP, "preferences": full}).json()["id"]
+    assert client.get(f"/api/trips/{tid}").json()["preferences"] == full
+    for _ in range(29):
+        assert client.post("/api/trips", json=TRIP).status_code == 201
+    r = client.post("/api/trips", json=TRIP)
+    assert r.status_code == 429 and r.json() == {"detail": "Too many shared trips. Try again later."}
 
 
 def test_plan_attaches_reports(client, monkeypatch):

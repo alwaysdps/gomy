@@ -1,4 +1,6 @@
 """SQLite store for citizen reports, votes and shared trips."""
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -6,6 +8,7 @@ import secrets
 import sqlite3
 import threading
 import uuid
+import warnings
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,6 +19,11 @@ MAX_PHOTO_BYTES = 5 * 1024 * 1024
 DEVICE_LIMIT_PER_HOUR = 5
 IP_LIMIT_PER_HOUR = 20
 TRIP_DAYS = 30
+TRIP_LIMIT_PER_HOUR = 30
+VOTE_LIMIT_PER_HOUR = 60
+MAX_PIXELS = 25_000_000
+RESOLVE_MIN_GONE = 3
+_IP_KEY = secrets.token_bytes(32)  # per process: raw IPs are never stored
 
 _lock = threading.RLock()
 _conn = None
@@ -30,17 +38,18 @@ CREATE TABLE IF NOT EXISTS reports (
     note TEXT,
     photo_path TEXT,
     device_id TEXT NOT NULL,
-    client_ip TEXT,
+    ip_hash TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_reports_loc ON reports (lat, lon);
 CREATE INDEX IF NOT EXISTS idx_reports_device ON reports (device_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_reports_ip ON reports (client_ip, created_at);
+CREATE INDEX IF NOT EXISTS idx_reports_ip ON reports (ip_hash, created_at);
 CREATE TABLE IF NOT EXISTS report_votes (
     report_id TEXT NOT NULL REFERENCES reports(id),
     device_id TEXT NOT NULL,
     still_there INTEGER NOT NULL,
+    ip_hash TEXT,
     created_at TEXT NOT NULL,
     PRIMARY KEY (report_id, device_id)
 );
@@ -51,6 +60,7 @@ CREATE TABLE IF NOT EXISTS shared_trips (
     origin_label TEXT, destination_label TEXT,
     preferences TEXT NOT NULL,
     option_name TEXT,
+    ip_hash TEXT,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );
@@ -58,6 +68,14 @@ CREATE TABLE IF NOT EXISTS shared_trips (
 
 
 class RateLimited(Exception):
+    pass
+
+
+class VoteLimited(RateLimited):
+    pass
+
+
+class TripLimited(RateLimited):
     pass
 
 
@@ -71,6 +89,10 @@ class PhotoTooLarge(Exception):
 
 def _iso(dt):
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def ip_hash(ip):
+    return hmac.new(_IP_KEY, str(ip).encode(), hashlib.sha256).hexdigest()
 
 
 def _now():
@@ -137,10 +159,16 @@ def process_photo(data):
     if len(data) > MAX_PHOTO_BYTES:
         raise PhotoTooLarge()
     try:
-        img = Image.open(io.BytesIO(data))
-        img.load()
-        img = ImageOps.exif_transpose(img)
-        img = img.convert("RGB")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            img = Image.open(io.BytesIO(data))
+            if img.width * img.height > MAX_PIXELS:
+                raise BadPhoto()
+            img.load()
+            img = ImageOps.exif_transpose(img)
+            img = img.convert("RGB")
+    except BadPhoto:
+        raise
     except Exception:
         raise BadPhoto()
     img.thumbnail((1600, 1600))
@@ -149,30 +177,45 @@ def process_photo(data):
     return out.getvalue()
 
 
+def _count(db, table, col, value, since):
+    return db.execute(f"SELECT COUNT(*) FROM {table} WHERE {col} = ? AND created_at > ?",
+                      (value, since)).fetchone()[0]
+
+
+def _report_limited(db, device_id, iph, since):
+    return (_count(db, "reports", "device_id", device_id, since) >= DEVICE_LIMIT_PER_HOUR
+            or _count(db, "reports", "ip_hash", iph, since) >= IP_LIMIT_PER_HOUR)
+
+
 def create_report(type_, lat, lon, note, device_id, client_ip, photo_bytes=None):
+    iph = ip_hash(client_ip)
+    since = _iso(_now() - timedelta(hours=1))
+    with _lock:  # cheap pre-check so a limited client cannot make us decode images
+        if _report_limited(_db(), device_id, iph, since):
+            raise RateLimited()
     jpeg = process_photo(photo_bytes) if photo_bytes else None
     rid = str(uuid.uuid4())
     now = _now()
-    since = _iso(now - timedelta(hours=1))
     with _lock:
         db = _db()
-        n_dev = db.execute("SELECT COUNT(*) FROM reports WHERE device_id = ? AND created_at > ?",
-                           (device_id, since)).fetchone()[0]
-        n_ip = db.execute("SELECT COUNT(*) FROM reports WHERE client_ip = ? AND created_at > ?",
-                          (client_ip, since)).fetchone()[0]
-        if n_dev >= DEVICE_LIMIT_PER_HOUR or n_ip >= IP_LIMIT_PER_HOUR:
+        if _report_limited(db, device_id, iph, since):
             raise RateLimited()
         photo_path = None
-        if jpeg:
-            _uploads.mkdir(parents=True, exist_ok=True)
-            photo_path = _uploads / f"{rid}.jpg"
-            photo_path.write_bytes(jpeg)
-            photo_path = str(photo_path)
-        with db:
-            db.execute(
-                "INSERT INTO reports (id, type, lat, lon, note, photo_path, device_id, client_ip, status, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)",
-                (rid, type_, lat, lon, note or None, photo_path, device_id, client_ip, _iso(now)))
+        try:
+            if jpeg:
+                _uploads.mkdir(parents=True, exist_ok=True)
+                photo_path = _uploads / f"{rid}.jpg"
+                photo_path.write_bytes(jpeg)
+            with db:
+                db.execute(
+                    "INSERT INTO reports (id, type, lat, lon, note, photo_path, device_id, ip_hash, status, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)",
+                    (rid, type_, lat, lon, note or None,
+                     str(photo_path) if photo_path else None, device_id, iph, _iso(now)))
+        except Exception:
+            if photo_path is not None:
+                photo_path.unlink(missing_ok=True)
+            raise
         return get_report(rid)
 
 
@@ -201,21 +244,30 @@ def photo_file(rid):
     return p if p.is_file() else None
 
 
-def vote(rid, device_id, still_there):
-    """Upsert one vote per device. Returns the updated report, or None if unknown."""
+def vote(rid, device_id, still_there, client_ip="unknown"):
+    """Upsert one vote per device. None if the report is unknown or not active."""
+    iph = ip_hash(client_ip)
     with _lock:
         db = _db()
-        if db.execute("SELECT 1 FROM reports WHERE id = ?", (rid,)).fetchone() is None:
+        row = db.execute("SELECT status FROM reports WHERE id = ?", (rid,)).fetchone()
+        if row is None or row["status"] != "active":
             return None
+        since = _iso(_now() - timedelta(hours=1))
+        if _count(db, "report_votes", "ip_hash", iph, since) >= VOTE_LIMIT_PER_HOUR:
+            raise VoteLimited()
         with db:
             db.execute(
-                "INSERT INTO report_votes (report_id, device_id, still_there, created_at)"
-                " VALUES (?, ?, ?, ?) ON CONFLICT(report_id, device_id)"
-                " DO UPDATE SET still_there = excluded.still_there, created_at = excluded.created_at",
-                (rid, device_id, 1 if still_there else 0, _iso(_now())))
+                "INSERT INTO report_votes (report_id, device_id, still_there, ip_hash, created_at)"
+                " VALUES (?, ?, ?, ?, ?) ON CONFLICT(report_id, device_id)"
+                " DO UPDATE SET still_there = excluded.still_there, ip_hash = excluded.ip_hash,"
+                " created_at = excluded.created_at",
+                (rid, device_id, 1 if still_there else 0, iph, _iso(_now())))
             rep = get_report(rid)
-            if (rep["status"] == "active" and rep["gone_count"] >= 3
-                    and rep["gone_count"] > rep["still_there_count"]):
+            gone_ips = db.execute(
+                "SELECT COUNT(DISTINCT ip_hash) FROM report_votes WHERE report_id = ? AND still_there = 0",
+                (rid,)).fetchone()[0]
+            if (rep["gone_count"] >= RESOLVE_MIN_GONE and rep["gone_count"] > rep["still_there_count"]
+                    and gone_ips >= RESOLVE_MIN_GONE):
                 db.execute("UPDATE reports SET status = 'resolved' WHERE id = ?", (rid,))
         return get_report(rid)
 
@@ -230,17 +282,21 @@ def hide(rid):
         return get_report(rid)
 
 
-def create_trip(olat, olon, dlat, dlon, origin_label, destination_label, preferences, option_name):
+def create_trip(olat, olon, dlat, dlon, origin_label, destination_label, preferences, option_name,
+                client_ip="unknown"):
     tid = secrets.token_urlsafe(9)
     now = _now()
+    iph = ip_hash(client_ip)
     with _lock:
         db = _db()
+        if _count(db, "shared_trips", "ip_hash", iph, _iso(now - timedelta(hours=1))) >= TRIP_LIMIT_PER_HOUR:
+            raise TripLimited()
         with db:
             db.execute(
                 "INSERT INTO shared_trips (id, olat, olon, dlat, dlon, origin_label, destination_label,"
-                " preferences, option_name, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                " preferences, option_name, ip_hash, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (tid, olat, olon, dlat, dlon, origin_label, destination_label,
-                 json.dumps(preferences or {}), option_name, _iso(now),
+                 json.dumps(preferences or {}), option_name, iph, _iso(now),
                  _iso(now + timedelta(days=TRIP_DAYS))))
     return tid
 

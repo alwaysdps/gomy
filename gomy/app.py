@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import engine
 import services
@@ -78,6 +78,10 @@ KV_LAT = dict(ge=2.5, le=3.6)
 KV_LON = dict(ge=101.2, le=102.0)
 
 
+def _ip(request):
+    return request.client.host if request.client else "unknown"
+
+
 def _device(value):
     d = store.valid_uuid(value)
     if d is None:
@@ -104,7 +108,7 @@ def create_report(
     data = None
     if photo is not None and photo.filename:
         data = photo.file.read(store.MAX_PHOTO_BYTES + 1)
-    ip = request.client.host if request.client else "unknown"
+    ip = _ip(request)
     try:
         return store.create_report(type, lat, lon, note, device_id, ip, data)
     except store.PhotoTooLarge:
@@ -131,7 +135,8 @@ def report_photo(report_id: str):
     path = store.photo_file(report_id)
     if path is None:
         raise HTTPException(404, "Photo not found.")
-    return FileResponse(path, media_type="image/jpeg")
+    return FileResponse(path, media_type="image/jpeg",
+                        headers={"X-Content-Type-Options": "nosniff"})
 
 
 class VoteBody(BaseModel):
@@ -140,8 +145,11 @@ class VoteBody(BaseModel):
 
 
 @app.post("/api/reports/{report_id}/votes")
-def vote_report(report_id: str, body: VoteBody):
-    rep = store.vote(report_id, _device(body.device_id), body.still_there)
+def vote_report(request: Request, report_id: str, body: VoteBody):
+    try:
+        rep = store.vote(report_id, _device(body.device_id), body.still_there, _ip(request))
+    except store.VoteLimited:
+        raise HTTPException(429, "Too many votes. Try again later.")
     if rep is None:
         raise HTTPException(404, "Report not found.")
     return rep
@@ -152,12 +160,22 @@ def hide_report(report_id: str, x_admin_token: str | None = Header(None)):
     expected = os.environ.get("GOMY_ADMIN_TOKEN")
     if not expected:
         raise HTTPException(404, "Not found.")
-    if x_admin_token is None or not secrets.compare_digest(x_admin_token, expected):
+    if x_admin_token is None or not secrets.compare_digest(x_admin_token.encode(), expected.encode()):
         raise HTTPException(403, "Forbidden.")
     rep = store.hide(report_id)
     if rep is None:
         raise HTTPException(404, "Report not found.")
     return rep
+
+
+class TripPrefs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    priority: Literal["budget", "fastest", "mix"] = "mix"
+    walk: Literal["little", "some", "lots"] = "some"
+    keep_dry: bool = True
+    mobility: bool = False
+    train: bool = True
+    ehail: bool = True
 
 
 class TripBody(BaseModel):
@@ -167,14 +185,18 @@ class TripBody(BaseModel):
     dlon: float = Field(..., **KV_LON)
     origin_label: str = Field("", max_length=120)
     destination_label: str = Field("", max_length=120)
-    preferences: dict = Field(default_factory=dict)
+    preferences: TripPrefs = Field(default_factory=TripPrefs)
     option_name: str = Field("", max_length=120)
 
 
 @app.post("/api/trips", status_code=201)
-def create_trip(body: TripBody):
-    tid = store.create_trip(body.olat, body.olon, body.dlat, body.dlon, body.origin_label,
-                            body.destination_label, body.preferences, body.option_name)
+def create_trip(request: Request, body: TripBody):
+    try:
+        tid = store.create_trip(body.olat, body.olon, body.dlat, body.dlon, body.origin_label,
+                                body.destination_label, body.preferences.model_dump(),
+                                body.option_name, _ip(request))
+    except store.TripLimited:
+        raise HTTPException(429, "Too many shared trips. Try again later.")
     return {"id": tid}
 
 

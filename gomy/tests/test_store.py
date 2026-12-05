@@ -44,9 +44,45 @@ def test_vote_upsert_and_auto_resolve():
     assert r["gone_count"] == 1
     r = store.vote(rep["id"], d1, True)
     assert (r["gone_count"], r["still_there_count"]) == (0, 1)
-    for _ in range(3):
-        r = store.vote(rep["id"], str(uuid.uuid4()), False)
+    for i in range(3):
+        r = store.vote(rep["id"], str(uuid.uuid4()), False, f"10.0.0.{i}")
     assert r["gone_count"] == 3 and r["status"] == "resolved"
+    assert store.vote(rep["id"], str(uuid.uuid4()), True) is None  # resolved: no more votes
+
+
+def test_sybil_votes_from_one_ip_do_not_resolve():
+    rep = store.create_report("blocked", 3.13, 101.69, "", DEV, "ip")
+    for _ in range(3):
+        r = store.vote(rep["id"], str(uuid.uuid4()), False, "9.9.9.9")
+    assert r["gone_count"] == 3 and r["status"] == "active"
+
+
+def test_raw_ip_never_stored():
+    store.create_report("blocked", 3.13, 101.69, "", DEV, "203.0.113.7")
+    with store._lock:
+        rows = store._conn.execute("SELECT ip_hash FROM reports").fetchall()
+    assert "203.0.113.7" not in rows[0][0] and len(rows[0][0]) == 64
+
+
+def test_decompression_bomb_rejected():
+    buf = io.BytesIO()
+    Image.new("1", (12000, 12000)).save(buf, "PNG")
+    assert len(buf.getvalue()) < 100_000
+    with pytest.raises(store.BadPhoto):
+        store.process_photo(buf.getvalue())
+
+
+def test_no_orphan_photo_on_insert_failure(tmp_path, monkeypatch):
+    img = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(img, "PNG")
+    monkeypatch.setattr(store, "_report_limited", lambda *a: False)
+    with store._lock:
+        store._conn.execute("DROP TABLE report_votes")
+        store._conn.execute("DROP TABLE reports")
+        store._conn.execute("CREATE TABLE reports (id TEXT PRIMARY KEY)")
+    with pytest.raises(Exception):
+        store.create_report("blocked", 3.13, 101.69, "", DEV, "ip", img.getvalue())
+    assert list((tmp_path / "uploads").glob("*.jpg")) == []
 
 
 def test_trip_expiry():
@@ -71,6 +107,14 @@ def test_attach_reports_distance():
     res = engine.attach_reports(_result(path), [near, far, transit])
     assert [r["id"] for r in res["options"][0]["reports"]] == ["n"]
     assert engine.NOTICE_REPORTS in res["notices"]
+
+
+def test_attach_reports_notice_deduped():
+    res = _result([[3.1, 101.6], [3.1, 101.61]])
+    rep_ = [{"id": "n", "lat": 3.1, "lon": 101.605}]
+    engine.attach_reports(res, rep_)
+    engine.attach_reports(res, rep_)
+    assert res["notices"].count(engine.NOTICE_REPORTS) == 1
 
 
 def test_attach_reports_empty_and_cap():

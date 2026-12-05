@@ -624,8 +624,8 @@ def attach_reports(result, reports):
                 break
         option["reports"] = matched
         found_any = found_any or bool(matched)
-    if found_any:
-        result.setdefault("notices", []).append(NOTICE_REPORTS)
+    if found_any and NOTICE_REPORTS not in result.setdefault("notices", []):
+        result["notices"].append(NOTICE_REPORTS)
     return result
 
 
