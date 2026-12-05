@@ -301,6 +301,25 @@ def bus_estimate(
         raise HTTPException(502, f"Bus estimate unavailable: {type(e).__name__}: {e}")
 
 
+@app.get("/")
+def home():
+    p = Path(__file__).parent / "web" / "home.html"
+    if p.is_file():
+        return FileResponse(p, media_type="text/html")
+    dist_index = Path(__file__).parent / "web" / "dist" / "index.html"
+    if dist_index.is_file():
+        return FileResponse(dist_index, media_type="text/html")
+    raise HTTPException(404, "Not found")
+
+
+@app.get("/app")
+def planner_app():
+    p = Path(__file__).parent / "web" / "dist" / "index.html"
+    if not p.is_file():
+        raise HTTPException(404, "Planner app not found. Build web/dist first.")
+    return FileResponse(p, media_type="text/html")
+
+
 # Later tasks add /api routes ABOVE this line. The static mount must stay the
 # LAST thing registered, otherwise it would shadow the API routes.
 _dist = Path(__file__).parent / "web" / "dist"

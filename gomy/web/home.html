@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gomy — Get around KL, the pedestrian-first way</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:'Overpass',sans-serif;background:#F6FAF8;color:#13213C;min-height:100vh}
+    .page{max-width:1180px;margin:0 auto;padding:24px}
+    .nav{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0 28px}
+    .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:28px;letter-spacing:-0.02em}
+    .brand-dot{width:12px;height:12px;border-radius:50%;background:#2BB3A0;box-shadow:0 0 0 6px rgba(43,179,160,0.12)}
+    .nav-links{display:flex;gap:10px;flex-wrap:wrap}
+    .nav-link{padding:10px 14px;border-radius:999px;border:1px solid #D7E3DE;background:#fff;color:#344B57;text-decoration:none;font-size:14px;font-weight:700}
+    .hero{display:grid;grid-template-columns:1.1fr .9fr;gap:28px;align-items:stretch}
+    .hero-card{background:#fff;border:1px solid #D7E3DE;border-radius:28px;padding:34px;box-shadow:0 10px 30px rgba(19,33,60,0.06)}
+    .eyebrow{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;background:#F2F8FC;border:1px solid #D8E8F5;color:#2E5E86;border-radius:999px;font-size:12px;font-weight:800;margin-bottom:18px}
+    h1{font-size:52px;line-height:1.02;letter-spacing:-0.04em;margin-bottom:16px;max-width:700px}
+    .lead{font-size:18px;line-height:1.75;color:#5E7270;max-width:640px}
+    .actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}
+    .btn{display:inline-flex;align-items:center;gap:10px;padding:14px 20px;border-radius:14px;text-decoration:none;font-weight:800;font-size:15px;border:1px solid transparent}
+    .btn-primary{background:#1D4ED8;color:#fff;box-shadow:0 8px 18px rgba(29,78,216,0.18)}
+    .btn-secondary{background:#fff;color:#13213C;border-color:#D7E3DE}
+    .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:28px}
+    .stat{padding:16px;border-radius:16px;background:#F8FBFA;border:1px solid #E3ECE9}
+    .stat-value{font-size:22px;font-weight:800;color:#13213C;margin-bottom:4px}
+    .stat-label{font-size:13px;color:#667977;line-height:1.5}
+    .visual{background:linear-gradient(180deg,#DCEBE5 0%,#D7E5DF 100%);border:1px solid #D7E3DE;border-radius:28px;position:relative;overflow:hidden;min-height:520px;box-shadow:0 10px 30px rgba(19,33,60,0.06)}
+    .map-grid{position:absolute;inset:0;background-image:linear-gradient(#C8D8D1 1px,transparent 1px),linear-gradient(90deg,#C8D8D1 1px,transparent 1px);background-size:72px 72px;opacity:.7}
+    .road{position:absolute;background:#EDF3EF;border-radius:8px}
+    .road.r1{left:0;top:36%;width:100%;height:16px}
+    .road.r2{left:28%;top:0;width:18px;height:100%}
+    .road.r3{left:0;top:68%;width:100%;height:14px;transform:rotate(-4deg)}
+    .route{position:absolute;left:22%;top:62%;width:48%;height:28%;border-left:5px solid #1D4ED8;border-bottom:5px solid #1D4ED8;border-radius:0 0 0 26px;filter:drop-shadow(0 4px 6px rgba(29,78,216,0.2))}
+    .route::before{content:'';position:absolute;left:-14px;top:-6px;width:22px;height:22px;background:#1D4ED8;border:4px solid #fff;border-radius:50%;box-shadow:0 0 0 8px rgba(29,78,216,0.12)}
+    .route::after{content:'';position:absolute;right:-10px;bottom:-14px;width:20px;height:20px;background:#13213C;border:4px solid #fff;border-radius:50%}
+    .float-card{position:absolute;background:rgba(255,255,255,0.96);border:1px solid #D7E3DE;border-radius:16px;padding:14px 16px;box-shadow:0 10px 24px rgba(19,33,60,0.10);backdrop-filter:blur(6px)}
+    .float-card .label{font-size:11px;color:#6A7A77;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
+    .float-card .value{font-size:16px;font-weight:800;color:#13213C}
+    .float-card .sub{font-size:12px;color:#5E7270;margin-top:4px}
+    .fc1{left:24px;top:24px}
+    .fc2{right:24px;top:120px}
+    .fc3{left:24px;bottom:24px}
+    .features{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:24px}
+    .feature{background:#fff;border:1px solid #D7E3DE;border-radius:22px;padding:24px}
+    .icon{width:46px;height:46px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:22px;margin-bottom:14px}
+    .i-blue{background:#EEF4FF;color:#1D4ED8}
+    .i-green{background:#ECF8F4;color:#1E8A6A}
+    .i-amber{background:#FBF6EA;color:#A06A1C}
+    .feature h3{font-size:20px;margin-bottom:8px;letter-spacing:-0.01em}
+    .feature p{font-size:14px;line-height:1.75;color:#5E7270}
+    .feature .link{display:inline-flex;margin-top:14px;color:#1D4ED8;text-decoration:none;font-weight:800;font-size:14px}
+    .footer{margin-top:28px;padding:18px 4px;color:#6A7A77;font-size:13px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    @media (max-width: 980px){ .hero{grid-template-columns:1fr} h1{font-size:42px} .visual{min-height:420px} .features{grid-template-columns:1fr} .stats{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <nav class="nav">
+      <div class="brand"><span class="brand-dot"></span>Gomy</div>
+      <div class="nav-links">
+        <a class="nav-link" href="/app">Open Planner</a>
+        <a class="nav-link" href="/bus-viewer">Live Bus Viewer</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div class="hero-card">
+        <div class="eyebrow">Pedestrian-first · Klang Valley</div>
+        <h1>Directions that feel made for walking.</h1>
+        <p class="lead">Gomy helps you plan safer, more comfortable trips across KL — combining walking, rail, e-hailing, and live Rapid Bus data. Get clear directions, see where you are, and choose routes that match how you want to travel.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="/app">Get directions →</a>
+          <a class="btn btn-secondary" href="/bus-viewer">Open live bus viewer</a>
+        </div>
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-value">Live buses</div>
+            <div class="stat-label">Real-time Rapid Bus positions from data.gov.my GTFS-RT.</div>
+          </div>
+          <div class="stat">
+            <div class="stat-value">OKU-friendly</div>
+            <div class="stat-label">Options for wheelchair/stroller, low vision, slower pace, and rest points.</div>
+          </div>
+          <div class="stat">
+            <div class="stat-value">Walk-first</div>
+            <div class="stat-label">Routes that prioritize safer, shaded, pedestrian-friendly paths.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="visual" aria-hidden="true">
+        <div class="map-grid"></div>
+        <div class="road r1"></div>
+        <div class="road r2"></div>
+        <div class="road r3"></div>
+        <div class="route"></div>
+        <div class="float-card fc1">
+          <div class="label">You are here</div>
+          <div class="value">KL Sentral</div>
+          <div class="sub">Live map · pedestrian zoom</div>
+        </div>
+        <div class="float-card fc2">
+          <div class="label">Best route</div>
+          <div class="value">Walk + Rail</div>
+          <div class="sub">19 min · shaded path option</div>
+        </div>
+        <div class="float-card fc3">
+          <div class="label">Live bus</div>
+          <div class="value">Route T580</div>
+          <div class="sub">Tracked on map in real time</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="features">
+      <div class="feature">
+        <div class="icon i-blue">🧭</div>
+        <h3>Directions</h3>
+        <p>Plan trips from your location to your destination with clear, map-first guidance. Gomy shows where you are, where to go, and the route to follow.</p>
+        <a class="link" href="/app">Start planning →</a>
+      </div>
+      <div class="feature">
+        <div class="icon i-green">🚌</div>
+        <h3>Live Bus Viewer</h3>
+        <p>See Rapid Bus vehicles moving in real time, check routes/areas, select a bus, and view its current location and faint route path on the map.</p>
+        <a class="link" href="/bus-viewer">Open bus viewer →</a>
+      </div>
+      <div class="feature">
+        <div class="icon i-amber">♿</div>
+        <h3>Built for everyone</h3>
+        <p>OKU-friendly preferences, easy-read mode, rest points, and safer walking options make Gomy more useful for more people.</p>
+        <a class="link" href="/app">Set preferences →</a>
+      </div>
+    </section>
+
+    <div class="footer">
+      <span>© Gomy · Klang Valley pedestrian-first planner</span>
+      <span>Map & transit data: OpenStreetMap / data.gov.my</span>
+    </div>
+  </div>
+</body>
+</html>
