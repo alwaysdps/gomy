@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { searchPlaces } from "./api.js";
-import { inKlangValley } from "./geo.js";
+import { inKlangValley, MSG_OUTSIDE } from "./geo.js";
 
-const MSG_OUTSIDE = "Gomy only covers the Klang Valley for now. Choose two places there.";
 const MSG_NONE = "No place found. Try another name or pick it on the map.";
 
 export default function PlaceField({ label, value, onChange, picking, onTogglePicking, showLocation, externalMessage }) {
@@ -16,11 +15,10 @@ export default function PlaceField({ label, value, onChange, picking, onTogglePi
   // Keep the box in step when the place is set from outside (demo, swap, map, clear).
   useEffect(() => {
     setText(value?.name ?? "");
-    if (value) {
-      counter.current++;
-      setState("idle");
-      setMessage("");
-    }
+    counter.current++;
+    setResults([]);
+    setState("idle");
+    setMessage("");
   }, [value]);
 
   function choose(place) {

@@ -1,5 +1,7 @@
 export const KV_BOUNDS = { latMin: 2.5, latMax: 3.6, lonMin: 101.2, lonMax: 102.0 };
 
+export const MSG_OUTSIDE = "Gomy only covers the Klang Valley for now. Choose two places there.";
+
 export function inKlangValley(lat, lon) {
   return (
     Number.isFinite(lat) &&

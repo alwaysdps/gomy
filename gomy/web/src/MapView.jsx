@@ -29,7 +29,10 @@ export default function MapView({ from, to, picking, onPick }) {
       if (p && cb) cb({ lat: e.latlng.lat, lon: e.latlng.lng });
     });
     mapRef.current = map;
+    const ro = new ResizeObserver(() => map.invalidateSize());
+    ro.observe(elRef.current);
     return () => {
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
       pinLayer.current = routeLayer.current = reportLayer.current = null;

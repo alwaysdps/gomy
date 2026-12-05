@@ -4,9 +4,7 @@ import MapView from "./MapView.jsx";
 import PlaceField from "./PlaceField.jsx";
 import { loadPrefs, savePrefs, priorityLabel, DEFAULT_PREFS } from "./prefs.js";
 import { planTrip } from "./api.js";
-import { DEMO_TRIPS, inKlangValley } from "./geo.js";
-
-const MSG_OUTSIDE = "Gomy only covers the Klang Valley for now. Choose two places there.";
+import { DEMO_TRIPS, inKlangValley, MSG_OUTSIDE } from "./geo.js";
 
 export default function App() {
   const [initial] = useState(() => loadPrefs());
@@ -38,13 +36,16 @@ export default function App() {
       return;
     }
     setPlan({ status: "loading", result: null, error: null });
-    planTrip(from, to, prefs ?? DEFAULT_PREFS, rain)
+    const ctrl = new AbortController();
+    planTrip(from, to, prefs ?? DEFAULT_PREFS, rain, ctrl.signal)
       .then((result) => {
         if (id === requestId.current) setPlan({ status: "done", result, error: null });
       })
       .catch((e) => {
+        if (e?.name === "AbortError") return;
         if (id === requestId.current) setPlan({ status: "error", result: null, error: e.message });
       });
+    return () => ctrl.abort();
   }, [from, to, prefs, rain]);
 
   const visible = prefs ? `Priority: ${priorityLabel(prefs.priority)}` : "";
@@ -161,7 +162,7 @@ export default function App() {
 
           {/* Task 9 renders the options here. */}
           <div role="status" className="plan-status">
-            {plan.status === "loading" && <p className="hint">Finding routes…</p>}
+            {plan.status === "loading" && <p className="hint">Finding routes. A new trip can take about 10 seconds.</p>}
             {plan.status === "done" && <p className="hint">Routes found: {plan.result?.options?.length ?? 0}.</p>}
           </div>
           {plan.status === "error" && <p className="field-error" role="alert">{plan.error}</p>}
