@@ -1,4 +1,4 @@
-"""Gomy engine: rail graph and rail search (planning pipeline is added later)."""
+"""Gomy engine: rail graph, rail search and the trip planning pipeline."""
 import csv
 import heapq
 import io
@@ -6,6 +6,7 @@ import math
 import re
 import statistics
 import zipfile
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from pathlib import Path
 
@@ -18,6 +19,16 @@ RAIL_FARE_BASE = 1.2
 RAIL_FARE_PER_KM = 0.13
 RAIL_FARE_MAX = 6.4
 EARTH_RADIUS_KM = 6371.0088
+WALK_KMH = 4.8           # straight-line fallback: km * DETOUR
+CAR_KMH = 22             # fallback speed for car legs
+EHAIL_WAIT_MIN = 5       # pickup wait added to every ehail leg
+WALK_LIMITS = {"little": 0.5, "some": 1.2, "lots": 2.5}
+MOBILITY_WALK_CAP = 0.3
+EHAIL_MAX_ACCESS_KM = 8  # max straight-line*DETOUR for an ehail leg to/from a station
+WALK_MAX_ACCESS_KM = 2.5
+TINY_WALK_KM = 0.03      # straight-line walks shorter than this are not routed
+RM_PER_MIN = {"budget": 6.0, "mix": 2.0, "fastest": 0.5}   # minutes one ringgit is worth
+RAIN_PENALTY_MIN_PER_KM = 15
 RAIL_ZIP = Path(__file__).resolve().parent / "rail.zip"
 
 # Fallback line colours (UI spec section 5), keyed by normalised line name.
@@ -312,3 +323,262 @@ def nearest_stations(lat, lon, k=3):
         if len(out) == k:
             break
     return out
+
+
+# ---- Planning pipeline ----
+NOTICE_UNROUTED = "Street router did not answer for some parts, so they are straight-line estimates."
+NOTICE_OVER_LIMIT = "Every route needs more walking than you chose."
+NOTICE_NONE = "No route found with these choices. Allow Grab/Bolt or more walking."
+NOTICE_MOBILITY = "Stairs, lifts and kerbs are not checked yet. Gomy only keeps walking short."
+NOTICE_EARLY = "Rapid KL trains run about 6am to midnight, so they may be closed now."
+MODE_LABEL = {"ehail": "Grab/Bolt", "train": "Train"}
+PATTERNS = [("walk", "walk"), ("ehail", "walk"), ("walk", "ehail"), ("ehail", "ehail")]
+
+
+def ehail_rm(km, drive_min):
+    """Estimated e-hail price [low, high] in whole RM; drive_min excludes the pickup wait."""
+    low = max(6, round(2.5 + 1.0 * km + 0.2 * drive_min))
+    return [low, round(low * 1.7)]
+
+
+def _ll(p):
+    return [p[0], p[1]]
+
+
+def _street_leg(mode, a, b, routed=None):
+    """A walk or ehail leg from a to b. `routed` is a services.route result, or None for a
+    straight-line estimate. Never mutates `routed` (results come from a shared cache)."""
+    h = haversine_km(a, b)
+    if routed:
+        km, raw_min = routed["km"], float(routed["min"])
+        path, ok = [list(p) for p in routed["path"]], True
+    else:
+        km = h * DETOUR
+        raw_min = km / (WALK_KMH if mode == "walk" else CAR_KMH) * 60
+        path, ok = [_ll(a), _ll(b)], False
+    if mode == "walk":
+        if h < TINY_WALK_KM:
+            ok = True  # nothing worth routing
+        return {"mode": "walk", "min": max(1, int(round(raw_min))), "km": round(km, 2),
+                "rm": [0, 0], "routed": ok, "path": path, "from": _ll(a), "to": _ll(b)}
+    return {"mode": "ehail", "min": max(1, int(round(raw_min + EHAIL_WAIT_MIN))),
+            "km": round(km, 2), "rm": ehail_rm(km, raw_min), "routed": ok,
+            "path": path, "from": _ll(a), "to": _ll(b)}
+
+
+def _train_leg(rr, st_from, st_to):
+    return {"mode": "train", "min": int(rr["min"]), "km": rr["km"], "fare": rr["fare"],
+            "segments": rr["segments"], "from": [st_from["lat"], st_from["lon"]],
+            "to": [st_to["lat"], st_to["lon"]],
+            "from_station": st_from["name"], "to_station": st_to["name"]}
+
+
+def _measure(legs, covered=None):
+    """Option totals. `covered` maps leg index -> covered km."""
+    covered = covered or {}
+    walk = sum(l["km"] for l in legs if l["mode"] == "walk")
+    cov = sum(covered.values())
+    low = sum(l["rm"][0] for l in legs if l["mode"] == "ehail")
+    high = sum(l["rm"][1] for l in legs if l["mode"] == "ehail")
+    for l in legs:
+        if l["mode"] == "train":
+            low += l["fare"]
+            high += l["fare"]
+    return {"minutes": int(round(sum(l["min"] for l in legs))),
+            "cost": [round(low, 1), round(high, 1)],
+            "walk_km": round(walk, 2), "covered_km": round(cov, 2),
+            "open_km": round(walk - cov, 2)}
+
+
+def score(option, priority, wet):
+    """Lower is better. wet = raining (or simulated) AND the user wants to keep dry."""
+    mean_cost = (option["cost"][0] + option["cost"][1]) / 2
+    penalty = RAIN_PENALTY_MIN_PER_KM * option["open_km"] if wet else 0
+    return option["minutes"] + RM_PER_MIN[priority] * mean_cost + penalty
+
+
+def _mean_cost(o):
+    return (o["cost"][0] + o["cost"][1]) / 2
+
+
+def _option_name(legs):
+    names = []
+    for l in legs:
+        label = MODE_LABEL.get(l["mode"])
+        if label and label not in names:
+            names.append(label)
+    if any(l["mode"] == "walk" for l in legs):
+        names.append("Walk")
+    return " + ".join(names)
+
+
+def _local_now(now):
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Asia/Kuala_Lumpur")
+    except Exception:
+        tz = timezone(timedelta(hours=8))
+    if now is None:
+        return datetime.now(tz)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=tz)
+    return now.astimezone(tz)
+
+
+def _why(options):
+    """Compare the top option with the best other one; None if nothing worth saying."""
+    if len(options) < 2:
+        return None
+    top, others = options[0], options[1:]
+    if top["minutes"] > min(o["minutes"] for o in others):
+        target = min(others, key=lambda o: o["minutes"])
+    else:
+        target = min(others, key=_mean_cost)
+    parts = []
+    money = round(_mean_cost(top) - _mean_cost(target))
+    if abs(money) >= 1:
+        parts.append(f"RM{-money} cheaper" if money < 0 else f"RM{money} more")
+    dm = top["minutes"] - target["minutes"]
+    if dm:
+        parts.append(f"{-dm} min faster" if dm < 0 else f"{dm} min slower")
+    dw = top["walk_km"] - target["walk_km"]
+    if abs(dw) >= 0.2:
+        parts.append(f"{abs(dw):.1f} km less walking" if dw < 0 else f"{dw:.1f} km more walking")
+    if not parts:
+        return None
+    return f"{', '.join(parts)} than {target['name']}"
+
+
+def _badges(options):
+    keys = (("Fastest", lambda o: o["minutes"]), ("Cheapest", _mean_cost),
+            ("Least walking", lambda o: o["walk_km"]))
+    for label, key in keys:
+        best = min(key(o) for o in options)
+        for o in options:
+            if key(o) == best:
+                o["badges"].append(label)
+
+
+def plan(olat, olon, dlat, dlon, prefs, services=None):
+    """Plan trips between two points. Returns the /api/plan JSON shape.
+
+    Seam for Task 6: attach_reports(result, reports) will post-process this result."""
+    if services is None:
+        import services as _services  # lazy: avoids an import cycle
+        services = _services
+    priority = prefs.get("priority", "mix")
+    walk_pref = prefs.get("walk", "some")
+    mobility = prefs.get("mobility", False)
+    use_train = prefs.get("train", True)
+    use_ehail = prefs.get("ehail", True)
+    o, d = (olat, olon), (dlat, dlon)
+
+    # weather
+    if prefs.get("simulate_rain"):
+        weather = {"raining": True, "simulated": True, "known": True}
+    else:
+        r = services.rain_now(olat, olon)
+        weather = {"raining": bool(r), "simulated": False, "known": r is not None}
+    wet = bool(prefs.get("keep_dry", True) and weather["raining"])
+
+    # 1. candidates, ranked on straight-line estimates. A spec is (mode, a, b) for a street
+    #    leg or ("train", rail_route_result, from_station, to_station).
+    def est(specs):
+        legs = [_train_leg(s[1], s[2], s[3]) if s[0] == "train" else _street_leg(*s)
+                for s in specs]
+        return _measure(legs)
+
+    candidates = [[("walk", o, d)]]
+    if use_ehail:
+        candidates.append([("ehail", o, d)])
+    if use_train:
+        origin_st = nearest_stations(olat, olon, 3)
+        dest_st = nearest_stations(dlat, dlon, 3)
+        rr_cache, best = {}, {}
+        for os_ in origin_st:
+            for ds in dest_st:
+                if os_["stop_id"] == ds["stop_id"] or os_["name"] == ds["name"]:
+                    continue
+                key = (os_["stop_id"], ds["stop_id"])
+                if key not in rr_cache:
+                    rr_cache[key] = rail_route(*key)
+                rr = rr_cache[key]
+                if rr is None:
+                    continue
+                for pat in PATTERNS:
+                    if "ehail" in pat and not use_ehail:
+                        continue
+                    ok = True
+                    for mode, st in zip(pat, (os_, ds)):
+                        limit = WALK_MAX_ACCESS_KM if mode == "walk" else EHAIL_MAX_ACCESS_KM
+                        if st["est_km"] > limit:
+                            ok = False
+                    if not ok:
+                        continue
+                    sp, dp = (os_["lat"], os_["lon"]), (ds["lat"], ds["lon"])
+                    specs = [(pat[0], o, sp), ("train", rr, os_, ds), (pat[1], dp, d)]
+                    sc = score(est(specs), priority, wet)
+                    if pat not in best or sc < best[pat][0]:
+                        best[pat] = (sc, specs)
+        candidates += [best[p][1] for p in PATTERNS if p in best]
+
+    # 2 + 3. refine street legs with the router (final candidates only; identical endpoints
+    # are routed once), then measure cover on walk legs.
+    route_cache = {}
+
+    def routed(mode, a, b):
+        key = ("foot" if mode == "walk" else "car", tuple(a), tuple(b))
+        if key not in route_cache:
+            route_cache[key] = services.route(key[0], a, b)
+        return route_cache[key]
+
+    options = []
+    for specs in candidates:
+        legs, covered = [], {}
+        for s in specs:
+            if s[0] == "train":
+                legs.append(_train_leg(s[1], s[2], s[3]))
+                continue
+            mode, a, b = s
+            tiny = mode == "walk" and haversine_km(a, b) < TINY_WALK_KM
+            leg = _street_leg(mode, a, b, None if tiny else routed(mode, a, b))
+            if mode == "walk":
+                cov_km, cov_paths = (0.0, []) if tiny else services.measure_cover(leg["path"])
+                leg["covered_share"] = (
+                    round(min(1.0, cov_km / leg["km"]), 2) if leg["km"] > 0 else 0.0)
+                leg["covered_paths"] = cov_paths
+                covered[len(legs)] = cov_km
+            legs.append(leg)
+        options.append({"name": _option_name(legs), **_measure(legs, covered),
+                        "over_limit": False, "badges": [], "why": None, "legs": legs})
+
+    notices = []
+    if any(not l["routed"] for op in options for l in op["legs"] if l["mode"] != "train"):
+        notices.append(NOTICE_UNROUTED)
+
+    # 4. filter by walking limit
+    limit = WALK_LIMITS[walk_pref]
+    if mobility:
+        limit = min(limit, MOBILITY_WALK_CAP)
+    kept = [op for op in options if op["walk_km"] <= limit]
+    if options and not kept:
+        kept = options
+        for op in kept:
+            op["over_limit"] = True
+        notices.append(NOTICE_OVER_LIMIT)
+    options = kept
+    if not options:
+        notices.append(NOTICE_NONE)
+    if mobility:
+        notices.append(NOTICE_MOBILITY)
+    if use_train and 0 <= _local_now(prefs.get("now")).hour < 6:
+        notices.append(NOTICE_EARLY)
+
+    # 5-7. rank, badges, why
+    options.sort(key=lambda op: score(op, priority, wet))
+    if options:
+        _badges(options)
+        options[0]["why"] = _why(options)
+
+    return {"options": options, "notices": notices, "weather": weather,
+            "walk_limit_km": limit}
