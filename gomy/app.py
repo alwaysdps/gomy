@@ -228,6 +228,14 @@ def get_trip(trip_id: str):
     return trip
 
 
+@app.get("/bus-viewer")
+def bus_viewer():
+    p = Path(__file__).parent / "web" / "bus-viewer.html"
+    if not p.is_file():
+        raise HTTPException(404, "Bus viewer not found.")
+    return FileResponse(p, media_type="text/html")
+
+
 # ---- Bus live positions (data.gov.my GTFS Realtime) ----
 
 @app.get("/api/buses/categories")

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gomy — Live Rapid Bus Viewer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:'Overpass',sans-serif;background:#F4F8F7;color:#13213C;height:100vh;display:flex;flex-direction:column}
+    .top{padding:14px 18px;background:#fff;border-bottom:1px solid #D7E3DE;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .brand{font-weight:800;font-size:20px;color:#13213C;margin-right:auto}
+    .brand span{color:#1D4ED8}
+    .pill{font-size:12px;color:#5E7270;background:#F2F7F5;border:1px solid #D7E3DE;padding:6px 10px;border-radius:999px}
+    .controls{padding:12px 18px;background:#FBFDFC;border-bottom:1px solid #D7E3DE;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    select,button{font:inherit;font-size:14px}
+    select{padding:10px 12px;border-radius:10px;border:1px solid #C9D8D2;background:#fff;color:#13213C;min-width:220px}
+    button{padding:10px 14px;border-radius:10px;border:1px solid #1D4ED8;background:#1D4ED8;color:#fff;font-weight:700;cursor:pointer}
+    button.secondary{background:#fff;color:#1D4ED8}
+    .status{font-size:13px;color:#5E7270}
+    .status.ok{color:#1E8A6A}
+    .status.err{color:#B84A4A}
+    #map{flex:1;min-height:420px}
+    .legend{padding:10px 18px;background:#fff;border-top:1px solid #D7E3DE;font-size:12px;color:#5E7270;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+    .dot{width:10px;height:10px;border-radius:50%;background:#1D4ED8;display:inline-block;margin-right:6px;vertical-align:middle}
+    .bus-icon{background:transparent;border:none}
+    .bus-pin{background:#1D4ED8;color:#fff;border:2px solid #fff;border-radius:10px;padding:2px 6px;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 4px 10px rgba(19,33,60,0.25);transform:translate(-50%,-50%);}
+    .bus-pin small{font-weight:600;opacity:.9}
+    .leaflet-popup-content{font-family:'Overpass',sans-serif;font-size:13px;line-height:1.5}
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand"><span>Gomy</span> Live Bus Viewer</div>
+    <div class="pill">Source: data.gov.my GTFS Realtime (vehicle positions)</div>
+  </div>
+  <div class="controls">
+    <label for="category" style="font-size:13px;font-weight:700;color:#445856">Category</label>
+    <select id="category">
+      <option value="rapid-bus-kl">Rapid Bus KL</option>
+      <option value="rapid-bus-mrtfeeder">Rapid Bus MRT Feeder</option>
+      <option value="rapid-bus-penang">Rapid Bus Penang</option>
+    </select>
+    <button id="refreshBtn">Refresh now</button>
+    <button id="autoBtn" class="secondary">Auto refresh: ON (30s)</button>
+    <span id="status" class="status">Loading…</span>
+  </div>
+  <div id="map"></div>
+  <div class="legend">
+    <span><span class="dot"></span>Live bus position</span>
+    <span id="count">Vehicles: —</span>
+    <span id="updated">Updated: —</span>
+    <span>Note: Rapid Rail (MRT/LRT/Monorail/BRT) has no stable GTFS-RT feed yet.</span>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    const map = L.map('map', { zoomControl: true }).setView([3.1390, 101.6869], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 20,
+      attribution: '&copy; OpenStreetMap contributors | GTFS Realtime: data.gov.my'
+    }).addTo(map);
+
+    const markersLayer = L.layerGroup().addTo(map);
+    const statusEl = document.getElementById('status');
+    const countEl = document.getElementById('count');
+    const updatedEl = document.getElementById('updated');
+    const categoryEl = document.getElementById('category');
+    const autoBtn = document.getElementById('autoBtn');
+    let auto = true;
+    let timer = null;
+
+    function setStatus(msg, cls) {
+      statusEl.textContent = msg;
+      statusEl.className = 'status ' + (cls || '');
+    }
+
+    function esc(s){ return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+    function busIcon(routeId) {
+      const label = esc(routeId || 'BUS');
+      return L.divIcon({
+        className: 'bus-icon',
+        html: '<div class="bus-pin">' + label + '</div>',
+        iconSize: [60, 24],
+        iconAnchor: [30, 12]
+      });
+    }
+
+    async function loadBuses() {
+      const category = categoryEl.value;
+      setStatus('Loading live buses…');
+      try {
+        const res = await fetch('/api/buses/positions?category=' + encodeURIComponent(category), { cache: 'no-store' });
+        const text = await res.text();
+        let data;
+        try { data = JSON.parse(text); } catch (e) { throw new Error('Non-JSON response: ' + text.slice(0,120)); }
+        if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+
+        markersLayer.clearLayers();
+        const vehicles = Array.isArray(data.vehicles) ? data.vehicles : [];
+        const bounds = [];
+        for (const v of vehicles) {
+          if (typeof v.lat !== 'number' || typeof v.lon !== 'number') continue;
+          const m = L.marker([v.lat, v.lon], { icon: busIcon(v.route_id) }).addTo(markersLayer);
+          const when = v.timestamp ? new Date(v.timestamp * 1000).toLocaleString() : '—';
+          m.bindPopup(
+            '<strong>Route:</strong> ' + esc(v.route_id) + '<br>' +
+            '<strong>Vehicle:</strong> ' + esc(v.vehicle_id || v.id) + '<br>' +
+            '<strong>Trip:</strong> ' + esc(v.trip_id) + '<br>' +
+            '<strong>Speed:</strong> ' + esc(v.speed != null ? (Math.round(v.speed*3.6) + ' km/h') : '—') + '<br>' +
+            '<strong>Bearing:</strong> ' + esc(v.bearing ?? '—') + '<br>' +
+            '<strong>Updated:</strong> ' + esc(when)
+          );
+          bounds.push([v.lat, v.lon]);
+        }
+
+        countEl.textContent = 'Vehicles: ' + (data.vehicle_count ?? vehicles.length);
+        const ts = data.header && data.header.timestamp ? new Date(data.header.timestamp * 1000).toLocaleString() : new Date().toLocaleString();
+        updatedEl.textContent = 'Updated: ' + ts + (data.cached ? ' (cached)' : '');
+        setStatus('Live data loaded.', 'ok');
+
+        if (bounds.length && !window._busFitDone) {
+          map.fitBounds(bounds, { padding: [30,30], maxZoom: 14 });
+          window._busFitDone = true;
+        }
+      } catch (err) {
+        console.error(err);
+        setStatus('Error: ' + (err.message || err), 'err');
+      }
+    }
+
+    function resetAuto() {
+      if (timer) clearInterval(timer);
+      timer = null;
+      if (auto) timer = setInterval(loadBuses, 30000);
+      autoBtn.textContent = 'Auto refresh: ' + (auto ? 'ON (30s)' : 'OFF');
+      autoBtn.classList.toggle('secondary', auto);
+    }
+
+    document.getElementById('refreshBtn').addEventListener('click', loadBuses);
+    autoBtn.addEventListener('click', function(){ auto = !auto; resetAuto(); });
+    categoryEl.addEventListener('change', function(){ window._busFitDone = false; loadBuses(); });
+
+    resetAuto();
+    loadBuses();
+  </script>
+</body>
+</html>
