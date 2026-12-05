@@ -1,12 +1,13 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { hexColor, isPutrajaya } from "./format.js";
 
 const KL_CENTRE = [3.139, 101.6869];
 
 // Layer groups are kept in refs so later tasks can add route layers (Task 9,
 // via an `option` prop) and report markers (Task 10) without recreating the map.
-export default function MapView({ from, to, picking, onPick }) {
+export default function MapView({ from, to, picking, onPick, option }) {
   const elRef = useRef(null);
   const mapRef = useRef(null);
   const pinLayer = useRef(null);
@@ -68,6 +69,47 @@ export default function MapView({ from, to, picking, onPick }) {
     if (pts.length === 2) map.fitBounds(pts, { padding: [48, 48], maxZoom: 15 });
     else if (pts.length === 1) map.setView(pts[0], Math.max(map.getZoom(), 14));
   }, [from, to]);
+
+  // Draw the selected option. Order: covered glow, then casings, then lines, so the glow sits underneath.
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = routeLayer.current;
+    if (!map || !layer) return;
+    layer.clearLayers();
+    if (!option) return;
+    const glow = [];
+    const casings = [];
+    const lines = [];
+    const pts = [];
+    const ok = (p) => Array.isArray(p) && p.length > 1;
+    for (const leg of option.legs ?? []) {
+      if (leg.mode === "walk") {
+        for (const cp of leg.covered_paths ?? []) {
+          if (ok(cp)) glow.push(L.polyline(cp, { color: "#2bb3a0", weight: 14, opacity: 0.55, lineCap: "round", interactive: false }));
+        }
+        if (ok(leg.path)) {
+          lines.push(L.polyline(leg.path, { color: "#1d4ed8", weight: 5, dashArray: "1 9", lineCap: "round", interactive: false }));
+          pts.push(...leg.path);
+        }
+      } else if (leg.mode === "ehail") {
+        if (ok(leg.path)) {
+          casings.push(L.polyline(leg.path, { color: "#ffffff", weight: 9, interactive: false }));
+          lines.push(L.polyline(leg.path, { color: "#13213c", weight: 5, interactive: false }));
+          pts.push(...leg.path);
+        }
+      } else if (leg.mode === "train") {
+        for (const seg of leg.segments ?? []) {
+          if (!ok(seg.path)) continue;
+          const dark = isPutrajaya(seg.color, seg.line);
+          casings.push(L.polyline(seg.path, { color: dark ? "#13213c" : "#ffffff", weight: dark ? 11 : 10, interactive: false }));
+          lines.push(L.polyline(seg.path, { color: hexColor(seg.color), weight: 6, interactive: false }));
+          pts.push(...seg.path);
+        }
+      }
+    }
+    [...glow, ...casings, ...lines].forEach((l) => l.addTo(layer));
+    if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 16 });
+  }, [option]);
 
   return <div ref={elRef} className="map-region" id="map" role="region" aria-label="Map" />;
 }

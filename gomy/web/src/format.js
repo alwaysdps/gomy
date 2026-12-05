@@ -1,0 +1,99 @@
+// Pure display helpers for the results screen.
+
+export const STRIP_BLUE = "#1D4ED8";
+export const STRIP_INK = "#13213C";
+
+const KEEP_UPPER = new Set(["KL", "KLCC", "LRT", "MRT", "BRT", "KTM", "UM", "TRX", "PPR", "IOI", "KPJ", "USJ", "SS", "PJ"]);
+
+// "PASAR SENI" -> "Pasar Seni". Known acronyms and any token with a digit stay uppercase.
+export function stationName(s) {
+  if (!s) return "";
+  return String(s)
+    .trim()
+    .split(/\s+/)
+    .map((t) => {
+      const up = t.toUpperCase();
+      if (KEEP_UPPER.has(up) || /\d/.test(t)) return up;
+      return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
+    })
+    .join(" ");
+}
+
+function rm(n) {
+  return Number.isInteger(n) ? `RM${n}` : `RM${n.toFixed(2)}`;
+}
+
+// Price rules: [0,0] is "Free"; lo == hi shows one value (2 dp only when it is
+// fractional, e.g. a rail fare of 1.7 -> "about RM1.70"). A real range is
+// estimated, so each end is rounded to whole RM ([13.9, 21.9] -> "about RM14-22").
+// If rounding makes both ends equal, show a single value.
+export function price(cost) {
+  if (!Array.isArray(cost) || cost.length < 2) return "";
+  const [lo, hi] = cost;
+  if (lo === 0 && hi === 0) return "Free";
+  if (lo === hi) return `about ${rm(lo)}`;
+  const a = Math.round(lo);
+  const b = Math.round(hi);
+  if (a === b) return `about RM${a}`;
+  return `about RM${a}\u2013${b}`;
+}
+
+export function distance(km) {
+  const m = Math.round((km * 1000) / 10) * 10;
+  if (m < 1000) return `${m} m`;
+  return `${km.toFixed(1)} km`;
+}
+
+// Rail lines are usually named without "Line"; add it for speech like "Take the Kelana Jaya Line".
+export function lineName(line) {
+  const l = String(line ?? "").trim();
+  if (!l) return "train";
+  if (/\b(line|monorail|brt)$/i.test(l)) return l;
+  return `${l} Line`;
+}
+
+function pathLength(path) {
+  let d = 0;
+  for (let i = 1; i < (path?.length ?? 0); i++) {
+    d += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
+  }
+  return d;
+}
+
+// Journey strip pieces: share = leg minutes / total minutes. A train leg is split
+// into its line segments by path length so a change of line shows as a change of colour.
+export function stripParts(option) {
+  const legs = option?.legs ?? [];
+  if (!legs.length) return [];
+  const total = legs.reduce((s, l) => s + (l.min || 0), 0);
+  const share = (min) => (total > 0 ? (min || 0) / total : 1 / legs.length);
+  const parts = [];
+  for (const leg of legs) {
+    const sh = share(leg.min);
+    if (leg.mode === "train") {
+      const segs = leg.segments?.length ? leg.segments : [{ line: "Train", color: STRIP_INK, path: [] }];
+      const lens = segs.map((s) => pathLength(s.path));
+      const sum = lens.reduce((a, b) => a + b, 0);
+      segs.forEach((s, i) => {
+        const f = sum > 0 ? lens[i] / sum : 1 / segs.length;
+        parts.push({ mode: "train", share: sh * f, color: hexColor(s.color), line: s.line, min: (leg.min || 0) * f });
+      });
+    } else if (leg.mode === "ehail") {
+      parts.push({ mode: "ehail", share: sh, color: STRIP_INK, min: leg.min || 0 });
+    } else {
+      parts.push({ mode: "walk", share: sh, color: STRIP_BLUE, min: leg.min || 0 });
+    }
+  }
+  return parts;
+}
+
+// Line colours arrive as hex, sometimes without the leading "#".
+export function hexColor(c) {
+  if (!c) return STRIP_INK;
+  return String(c).startsWith("#") ? c : `#${c}`;
+}
+
+export const PUTRAJAYA_YELLOW = "#FFCD00";
+export function isPutrajaya(color, line) {
+  return hexColor(color).toUpperCase() === PUTRAJAYA_YELLOW || /putrajaya/i.test(line ?? "");
+}

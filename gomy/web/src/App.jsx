@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Preferences from "./Preferences.jsx";
 import MapView from "./MapView.jsx";
+import Options from "./Options.jsx";
 import PlaceField from "./PlaceField.jsx";
 import { loadPrefs, savePrefs, priorityLabel, DEFAULT_PREFS } from "./prefs.js";
 import { planTrip } from "./api.js";
@@ -19,6 +20,7 @@ export default function App() {
   const [pickMsg, setPickMsg] = useState({ field: null, text: "" });
   const [rain, setRain] = useState(false);
   const [plan, setPlan] = useState({ status: "idle", result: null, error: null });
+  const [selected, setSelected] = useState(0);
   const requestId = useRef(0);
 
   // After the dialog closes, put focus on the header button (it may not exist
@@ -36,6 +38,7 @@ export default function App() {
       return;
     }
     setPlan({ status: "loading", result: null, error: null });
+    setSelected(0);
     const ctrl = new AbortController();
     planTrip(from, to, prefs ?? DEFAULT_PREFS, rain, ctrl.signal)
       .then((result) => {
@@ -160,14 +163,9 @@ export default function App() {
             <span className="switch-state">{rain ? "On" : "Off"}</span>
           </button>
 
-          {/* Task 9 renders the options here. */}
-          <div role="status" className="plan-status">
-            {plan.status === "loading" && <p className="hint">Finding routes. A new trip can take about 10 seconds.</p>}
-            {plan.status === "done" && <p className="hint">Routes found: {plan.result?.options?.length ?? 0}.</p>}
-          </div>
-          {plan.status === "error" && <p className="field-error" role="alert">{plan.error}</p>}
+          <Options plan={plan} selected={selected} onSelect={setSelected} />
         </section>
-        <MapView from={from} to={to} picking={picking} onPick={onPick} />
+        <MapView from={from} to={to} picking={picking} onPick={onPick} option={plan.result?.options?.[selected] ?? null} />
       </main>
 
       {editing && (
