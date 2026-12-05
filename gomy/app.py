@@ -227,6 +227,36 @@ def get_trip(trip_id: str):
     return trip
 
 
+# ---- Bus live positions (data.gov.my GTFS Realtime) ----
+
+@app.get("/api/buses/categories")
+def bus_categories():
+    """List supported Rapid bus realtime categories."""
+    return {
+        "categories": buses.list_categories(),
+        "notes": [
+            "Realtime vehicle positions are available for Rapid bus categories via data.gov.my GTFS Realtime.",
+            "Rapid Rail KL (MRT/LRT/Monorail/BRT) does not currently have a stable GTFS-RT feed (static GTFS only).",
+        ],
+    }
+
+
+@app.get("/api/buses/positions")
+def bus_positions(
+    category: str = Query("rapid-bus-kl"),
+    force: bool = Query(False),
+):
+    """Live vehicle positions for a Rapid bus category (GTFS Realtime)."""
+    try:
+        return buses.get_vehicle_positions(category, force=bool(force))
+    except KeyError:
+        raise HTTPException(400, f"Unknown category. Use one of: {', '.join(buses.CATEGORIES.keys())}")
+    except buses.BusFeedError as e:
+        raise HTTPException(503, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Bus feed unavailable: {type(e).__name__}")
+
+
 # Later tasks add /api routes ABOVE this line. The static mount must stay the
 # LAST thing registered, otherwise it would shadow the API routes.
 _dist = Path(__file__).parent / "web" / "dist"
