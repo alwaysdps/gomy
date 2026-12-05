@@ -67,6 +67,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border-radius: var(--r-chip);
 }
 .btn-small:hover { background: rgba(255, 255, 255, 0.12); }
+/* White ring on purpose: the blue focus ring lacks contrast on the ink header. */
 .app-header :focus-visible { outline-color: #fff; }
 
 /* Layout: phone = map on top 40%, panel scrolls below */

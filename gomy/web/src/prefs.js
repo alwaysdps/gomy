@@ -9,13 +9,27 @@ export const DEFAULT_PREFS = {
   ehail: true,
 };
 
+const bool = (v) => typeof v === "boolean";
+const VALID = {
+  priority: (v) => v === "budget" || v === "fastest" || v === "mix",
+  walk: (v) => v === "little" || v === "some" || v === "lots",
+  keep_dry: bool,
+  mobility: bool,
+  train: bool,
+  ehail: bool,
+};
+
 export function loadPrefs() {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw == null) return null;
     const data = JSON.parse(raw);
     if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-    return { ...DEFAULT_PREFS, ...data };
+    const out = { ...DEFAULT_PREFS };
+    for (const key of Object.keys(DEFAULT_PREFS)) {
+      if (VALID[key](data[key])) out[key] = data[key];
+    }
+    return out;
   } catch {
     return null;
   }

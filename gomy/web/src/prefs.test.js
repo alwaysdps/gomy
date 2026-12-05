@@ -45,6 +45,26 @@ describe("prefs", () => {
     expect(loadPrefs()).toEqual({ ...DEFAULT_PREFS, priority: "fastest" });
   });
 
+  it("falls back per key for invalid enum values", () => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ priority: "x", walk: "huge", train: false }));
+    expect(loadPrefs()).toEqual({ ...DEFAULT_PREFS, train: false });
+  });
+
+  it("falls back per key for wrong types", () => {
+    localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({ keep_dry: "yes", mobility: 1, train: null, ehail: false, priority: 5 })
+    );
+    expect(loadPrefs()).toEqual({ ...DEFAULT_PREFS, ehail: false });
+  });
+
+  it("drops unknown extra keys", () => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ walk: "lots", extra: 1 }));
+    const p = loadPrefs();
+    expect(p).toEqual({ ...DEFAULT_PREFS, walk: "lots" });
+    expect("extra" in p).toBe(false);
+  });
+
   it("labels priorities", () => {
     expect(priorityLabel("budget")).toBe("Save money");
     expect(priorityLabel("fastest")).toBe("Get there fast");
