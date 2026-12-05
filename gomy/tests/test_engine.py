@@ -247,3 +247,36 @@ def test_routes_deduplicated():
 
 def test_engine_has_no_module_level_services_import():
     assert not hasattr(engine, "services")
+
+
+# ---- fix round 1 ----
+def test_full_cover_never_negative_open_km():
+    class Over(FakeServices):
+        def measure_cover(self, path):
+            return engine.path_length_km(path) * 1.5, [list(path)]
+    res, _ = run(prefs(train=False, ehail=False, walk="lots"), Over())
+    o = res["options"][0]
+    assert o["open_km"] >= 0 and o["covered_km"] <= o["walk_km"]
+    assert o["legs"][0]["covered_share"] <= 1
+
+
+def test_why_money_rounds_half_up():
+    top = opt(10, [8.5, 8.5], name="A")
+    other = opt(10, [0, 0], name="B")
+    assert _why([top, other]) == "RM9 more than B"
+    assert _why([other, top]) == "RM9 cheaper than A"
+
+
+def test_why_walk_threshold_exact_0_2():
+    top = opt(10, [5, 5], 0.7, name="A")
+    other = opt(10, [5, 5], 0.5, name="B")
+    assert _why([top, other]) == "0.2 km more walking than B"
+
+
+def test_unrouted_notice_only_for_returned_options():
+    class FootFails(FakeServices):
+        def route(self, profile, a, b):
+            return None if profile == "foot" else super().route(profile, a, b)
+    res, _ = run(prefs(train=False, walk="little"), FootFails())
+    assert [o["name"] for o in res["options"]] == ["Grab/Bolt"]
+    assert engine.NOTICE_UNROUTED not in res["notices"]

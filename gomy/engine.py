@@ -367,7 +367,7 @@ def _street_leg(mode, a, b, routed=None):
 
 
 def _train_leg(rr, st_from, st_to):
-    return {"mode": "train", "min": int(rr["min"]), "km": rr["km"], "fare": rr["fare"],
+    return {"mode": "train", "min": int(round(rr["min"])), "km": rr["km"], "fare": rr["fare"],
             "segments": rr["segments"], "from": [st_from["lat"], st_from["lon"]],
             "to": [st_to["lat"], st_to["lon"]],
             "from_station": st_from["name"], "to_station": st_to["name"]}
@@ -387,7 +387,7 @@ def _measure(legs, covered=None):
     return {"minutes": int(round(sum(l["min"] for l in legs))),
             "cost": [round(low, 1), round(high, 1)],
             "walk_km": round(walk, 2), "covered_km": round(cov, 2),
-            "open_km": round(walk - cov, 2)}
+            "open_km": max(0.0, round(walk - cov, 2))}
 
 
 def score(option, priority, wet):
@@ -435,13 +435,14 @@ def _why(options):
     else:
         target = min(others, key=_mean_cost)
     parts = []
-    money = round(_mean_cost(top) - _mean_cost(target))
-    if abs(money) >= 1:
-        parts.append(f"RM{-money} cheaper" if money < 0 else f"RM{money} more")
+    diff = _mean_cost(top) - _mean_cost(target)
+    money = math.floor(abs(diff) + 0.5)
+    if money >= 1:
+        parts.append(f"RM{money} cheaper" if diff < 0 else f"RM{money} more")
     dm = top["minutes"] - target["minutes"]
     if dm:
         parts.append(f"{-dm} min faster" if dm < 0 else f"{dm} min slower")
-    dw = top["walk_km"] - target["walk_km"]
+    dw = round(top["walk_km"] - target["walk_km"], 2)
     if abs(dw) >= 0.2:
         parts.append(f"{abs(dw):.1f} km less walking" if dw < 0 else f"{dw:.1f} km more walking")
     if not parts:
@@ -547,14 +548,12 @@ def plan(olat, olon, dlat, dlon, prefs, services=None):
                 leg["covered_share"] = (
                     round(min(1.0, cov_km / leg["km"]), 2) if leg["km"] > 0 else 0.0)
                 leg["covered_paths"] = cov_paths
-                covered[len(legs)] = cov_km
+                covered[len(legs)] = min(cov_km, leg["km"])
             legs.append(leg)
         options.append({"name": _option_name(legs), **_measure(legs, covered),
                         "over_limit": False, "badges": [], "why": None, "legs": legs})
 
     notices = []
-    if any(not l["routed"] for op in options for l in op["legs"] if l["mode"] != "train"):
-        notices.append(NOTICE_UNROUTED)
 
     # 4. filter by walking limit
     limit = WALK_LIMITS[walk_pref]
@@ -567,6 +566,8 @@ def plan(olat, olon, dlat, dlon, prefs, services=None):
             op["over_limit"] = True
         notices.append(NOTICE_OVER_LIMIT)
     options = kept
+    if any(not l["routed"] for op in options for l in op["legs"] if l["mode"] != "train"):
+        notices.insert(0, NOTICE_UNROUTED)
     if not options:
         notices.append(NOTICE_NONE)
     if mobility:
