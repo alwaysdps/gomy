@@ -8,7 +8,6 @@ Gomy is a hackathon trip planner for the Klang Valley. It plans door-to-door tri
 cd gomy
 python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements.txt
-uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
 ## Tests
@@ -16,7 +15,8 @@ uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 cd gomy
 .venv/Scripts/python -m pip install -r requirements-dev.txt
-.venv/Scripts/python -m pytest -q
+.venv/Scripts/python -m pytest -q      # backend
+cd web && npm test                      # frontend (vitest)
 ```
 
 ## Frontend dev server
@@ -27,8 +27,74 @@ npm install
 npm run dev
 ```
 
-The dev server proxies `/api` to `http://localhost:8000`. `npm run build` writes `gomy/web/dist`, which is committed.
+The dev server proxies `/api` to `http://localhost:8000`. `npm run build` writes `gomy/web/dist`, which is committed (the backend serves it, and Render does not run a Node build).
+
+On networks where registry.npmjs.org is blocked, `gomy/web/.npmrc` points npm at registry.yarnpkg.com.
 
 ## Deploy
 
-TODO (Task 11).
+### A. Laptop only (safest)
+
+```
+cd gomy
+.venv/Scripts/python -m uvicorn app:app --host 0.0.0.0 --port 8000 --proxy-headers
+```
+
+### B. Laptop with a public HTTPS link (best for phones)
+
+Keep uvicorn running (command above), then in another terminal:
+
+```
+cloudflared tunnel --url http://localhost:8000
+```
+
+HTTPS makes "My location" work on phones. Anyone with the link can reach the app. The link stops when the command stops.
+
+### C. Render free web service
+
+`render.yaml` defines the service (rootDir `gomy`, Python). Or create it by hand:
+
+- Build: `pip install -r requirements.txt`
+- Start: `uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'`
+
+It sleeps after 15 minutes idle and waking takes up to a minute. Not tested on Render yet. The free tier has an ephemeral disk, so the database and photos are lost on restart and redeploy.
+
+### Proxy headers
+
+Behind a proxy every client arrives from the proxy's IP, so the per-IP limits on reports, votes and shared trips would collapse into one global bucket. `--proxy-headers` makes uvicorn read the real client IP from `X-Forwarded-For`. The default only trusts 127.0.0.1, which is where cloudflared connects from. On Render, `--forwarded-allow-ips='*'` is needed and is safe because only Render's proxy can reach the service. Do not use `'*'` where clients can reach uvicorn directly, since they could spoof their IP. Reports accept photos up to 5 MB, so the proxy should also cap request body size.
+
+## Environment variables
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `GOMY_DB` | SQLite file path | `gomy.db` |
+| `GOMY_UPLOADS` | Photo directory | `uploads` |
+| `GOMY_ADMIN_TOKEN` | Enables hiding reports. Unset means the hide route returns 404. | unset |
+
+Hide a report:
+
+```
+curl -X POST -H "X-Admin-Token: $GOMY_ADMIN_TOKEN" https://YOUR-HOST/api/reports/REPORT_ID/hide
+```
+
+## Before every demo
+
+- Run each demo trip once so its routes are cached.
+- Restarting the server clears the cache.
+- Keep a screen recording in case the Wi-Fi fails.
+
+## Known limits
+
+| Limit | Effect | Status |
+|---|---|---|
+| Cache has no size limit | Memory grows | FIXED: bounded LRU (2000 entries) |
+| One shared lock held while waiting for rate limits | Users queue behind each other | FIXED: per-host rate limits |
+| No automated tests | Changes can break quietly | FIXED: pytest and vitest suites |
+| Stations chosen by straight line | A better station can be missed | Open: rank with routed distances |
+| Station points are not entrances | Some walks far too long | Open: add entrance points |
+| No departure time | Ignores timetable and frequency | Open: time-dependent search |
+| Free services are for light use | Not fit for real users. Open-Meteo is free for non-commercial use only | Open: self-host or pay |
+| Rate-limit windows reset on restart | Limits use a per-process IP-hash key, so a restart clears them | Open |
+| SQLite file and uploads are lost on Render free | Reports and shared trips vanish on restart or redeploy | Open: persistent disk or a managed database |
+| This GitHub repo uses the SHA-256 object format | Some hosts (possibly Render) may not clone it | If a Render deploy fails at clone, mirror to a SHA-1 repo |
+| npm registry blocked on some networks | `npm install` fails | `gomy/web/.npmrc` uses registry.yarnpkg.com |
