@@ -66,16 +66,21 @@ function Steps({ option }) {
   return <ol className="steps">{steps}</ol>;
 }
 
-function ShareBox({ share, onShare }) {
+function ShareBox({ share, onShare, onStartTrip }) {
   const linkRef = useRef(null);
   useEffect(() => {
     if (share.status === "manual") linkRef.current?.select();
   }, [share.status]);
   return (
     <div className="share">
-      <button type="button" className="btn-field" disabled={share.status === "sending"} onClick={onShare}>
-        {share.status === "sending" ? "Sharing..." : "Share trip"}
-      </button>
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginBottom: "10px" }}>
+        <button type="button" className="btn-primary" onClick={onStartTrip}>
+          Start trip
+        </button>
+        <button type="button" className="btn-field" disabled={share.status === "sending"} onClick={onShare}>
+          {share.status === "sending" ? "Sharing..." : "Share trip"}
+        </button>
+      </div>
       <div role="status" className="share-status">
         {share.status === "copied" && <p className="hint">Link copied</p>}
         {share.status === "manual" && (
@@ -104,7 +109,7 @@ function Skeletons() {
   );
 }
 
-export default function Options({ plan, selected, onSelect, share, onShare }) {
+export default function Options({ plan, selected, onSelect, share, onShare, onStartTrip }) {
   const refs = useRef([]);
   const result = plan.result;
   const options = result?.options ?? [];
@@ -180,7 +185,7 @@ export default function Options({ plan, selected, onSelect, share, onShare }) {
                       {i === 0 && o.why && <span className="card-why">{o.why}</span>}
                     </button>
                     {sel && <Steps option={o} />}
-                    {sel && <ShareBox share={share} onShare={onShare} />}
+                    {sel && <ShareBox share={share} onShare={onShare} onStartTrip={() => onStartTrip(o)} />}
                   </div>
                 );
               })}

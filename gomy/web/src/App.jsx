@@ -161,6 +161,16 @@ export default function App() {
     }
   }
 
+  function startTrip(option) {
+    if (!from || !to) return;
+    const modes = new Set((option?.legs ?? []).map((l) => l.mode));
+    let travelmode = "walking";
+    if (modes.has("train")) travelmode = "transit";
+    else if (modes.has("ehail")) travelmode = "driving";
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from.lat + "," + from.lon)}&destination=${encodeURIComponent(to.lat + "," + to.lon)}&travelmode=${travelmode}`;
+    window.open(url, "_blank", "noopener");
+  }
+
   function startReport() {
     setPicking(null);
     setDetail(null);
@@ -277,7 +287,7 @@ export default function App() {
             Report a problem
           </button>
 
-          <Options plan={plan} selected={selected} onSelect={setSelected} share={share} onShare={onShare} />
+          <Options plan={plan} selected={selected} onSelect={setSelected} share={share} onShare={onShare} onStartTrip={startTrip} />
           </div>
           {view === "report" && (
             <Report
